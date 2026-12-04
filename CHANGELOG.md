@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.6.1] - 2026-12-04
+
+Issue: [#10](https://github.com/wwwizards/psst/issues/10)
+
+### Fixed
+- A folder passed as an argument was treated as a name pattern, so `psst D:\repo smoke` searched the current directory. Path-like arguments that are existing folders now become `-RootPath` (an explicit `-RootPath` wins).
+- A run where no test executed (e.g. no test carries the requested tag) reported `0%` and exited `0`. It now prints **NO TESTS RAN**, records `FAIL · no tests ran`, and exits `1`.
+- `Total Tests` counted tests filtered out by tag; it now counts executed tests, and a `Not run:` line shows the filtered ones.
+
+### Changed
+- Selection messages say "file(s) queued" instead of "test(s) running"; `Selected tests:` is now `Selected files:`.
+- The summary shows the resolved `Root:` folder, and `now:` uses ISO 8601 like TESTING.md.
+
 ## [0.6.0] - 2026-12-04
 
 ### Added

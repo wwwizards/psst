@@ -6,9 +6,9 @@
 #           psst.psd1), side by side with other installed versions, then
 #           re-imports it into the current session so updates take effect.
 #  CREATED: 2025-11-04 BY: Joe Negron <Joe@LogicWizards.NYC>
-#  UPDATED: 2026-12-04 v0.6.0 manifest version, side-by-side, re-import (#5)
+#  UPDATED: 2026-12-04 v0.6.1 version bump (installer unchanged since v0.6.0 #5)
 # COMPANY: Logic Wizards <LogicWizards.NYC>
-#  VERSION: 0.6.0
+#  VERSION: 0.6.1
 #  LICENSE: MIT 
 #  USAGE: 
 #     .\Install-psst.ps1                     # Install to user modules

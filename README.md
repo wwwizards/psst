@@ -5,6 +5,10 @@
 ## Overview
 **psst** (PowerShell Script Tester) is a smart Pester test runner with fuzzy pattern matching and network context telemetry. No more typing full paths - just use keywords!
 
+**v0.6.1 fixes:**
+- 📁 **Folder argument = root**: `psst D:\repo smoke sanity` tests that repo
+- 🛑 **NO TESTS RAN fails**: a run where nothing executed exits `1` instead of passing at 0%
+
 **v0.6.0 enhancements:**
 - 📝 **`-Record`**: prepends each run's summary to `TESTING.md`, newest first (pre-commit gate)
 - 🚦 **Exit code**: sets `$LASTEXITCODE`; failing blocks/test files now fail the run
@@ -306,6 +310,7 @@ Telemetry is displayed in the test summary footer:
 If `Write-TelemetryEvent` (psstel) is loaded, each run also writes a telemetry event labelled with `PSST_TENANT` / `PSST_PROJECT` and the requested categories as the phase.
 
 ## Version History
+- **v0.6.1** (2026-12-04) - folder argument becomes `-RootPath`; "NO TESTS RAN" fails the run; Total excludes tag-filtered tests; ISO time in summary
 - **v0.6.0** (2026-12-04) - `-Record` TESTING.md run log, `$LASTEXITCODE` and block/container failures, opt-in network context, `PSST_MODE`, side-by-side installer, self-tests
 - **v0.5.0** (2025-11-14) - **Category-based testing** via Pester tags (`smoke`, `integration`, `unit`, `sanity`), network context telemetry, VPN/NAT detection, Pester >= 5.7.0 dependency
 - **v0.4.0** (2025-11-04) - Rebranded to psst, removed alias, auto-install Pester, global installation ready

@@ -17,13 +17,13 @@ BeforeAll {
     $script:m = New-Module -Name psst.ut -ScriptBlock ([scriptblock]::Create($src)) -Function @()
 
     function New-FakeResult {
-        param([int]$Passed = 1, [int]$Failed = 0, [int]$FailedBlocks = 0, [string]$Outcome = 'Passed')
+        param([int]$Passed = 1, [int]$Failed = 0, [int]$FailedBlocks = 0, [string]$Outcome = 'Passed', [int]$NotRun = 0)
         [pscustomobject]@{
-            TotalCount            = $Passed + $Failed
+            TotalCount            = $Passed + $Failed + $NotRun
             PassedCount           = $Passed
             FailedCount           = $Failed
             SkippedCount          = 0
-            NotRunCount           = 0
+            NotRunCount           = $NotRun
             FailedBlocksCount     = $FailedBlocks
             FailedContainersCount = 0
             Result                = $Outcome
@@ -89,6 +89,45 @@ Describe 'New-PsstSummary' -Tag 'Unit' {
         $s = & $m { param($r) New-PsstSummary -Result $r -Command 'psst' -Mode 'ON' -RootPath 'C:\x\repo' } $r
         $s.Failed | Should -Be 0
         $s.ExitCode | Should -Be 1
+    }
+    It 'fails as NO TESTS RAN when every test was filtered out' {
+        $r = New-FakeResult -Passed 0 -NotRun 22
+        $s = & $m { param($r) New-PsstSummary -Result $r -Command 'psst' -Mode 'ON' -RootPath 'C:\x\repo' } $r
+        $s.NoTestsRan | Should -BeTrue
+        $s.Total | Should -Be 0
+        $s.ExitCode | Should -Be 1
+    }
+    It 'counts only executed tests in Total' {
+        $r = New-FakeResult -Passed 3 -NotRun 5
+        $s = & $m { param($r) New-PsstSummary -Result $r -Command 'psst' -Mode 'ON' -RootPath 'C:\x\repo' } $r
+        $s.Total | Should -Be 3
+        $s.SuccessRate | Should -Be 100
+        $s.ExitCode | Should -Be 0
+    }
+}
+
+Describe 'Resolve-PsstArguments' -Tag 'Unit' {
+    It 'turns an existing folder argument into the root and keeps the other patterns' {
+        $r = & $m { param($d) Resolve-PsstArguments -Patterns @($d, 'smoke', 'sanity') -RootPath '.' -RootPathBound $false } $TestDrive
+        $r.RootPath | Should -Be $TestDrive
+        $r.Patterns | Should -Be @('smoke', 'sanity')
+    }
+    It 'runs everything when the folder is the only argument' {
+        $r = & $m { param($d) Resolve-PsstArguments -Patterns @($d) -RootPath '.' -RootPathBound $false } $TestDrive
+        $r.Patterns | Should -Be @('ALL')
+    }
+    It 'keeps a bare word as a pattern even if a folder with that name exists' {
+        New-Item (Join-Path $TestDrive 'tests') -ItemType Directory -Force | Out-Null
+        Push-Location $TestDrive
+        try { $r = & $m { Resolve-PsstArguments -Patterns @('tests') -RootPath '.' -RootPathBound $false } }
+        finally { Pop-Location }
+        $r.Patterns | Should -Be @('tests')
+        $r.RootPath | Should -Be '.'
+    }
+    It 'lets an explicit -RootPath win' {
+        $r = & $m { param($d) Resolve-PsstArguments -Patterns @($d, 'unit') -RootPath 'C:\explicit' -RootPathBound $true 3>$null } $TestDrive
+        $r.RootPath | Should -Be 'C:\explicit'
+        $r.Patterns | Should -Be @('unit')
     }
 }
 

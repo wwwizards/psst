@@ -7,14 +7,15 @@
 #           Optionally prepends each run summary to TESTING.md (-Record).
 # REQUIRES: Pester >= 5.7.0 (auto-installs if missing)
 #  CREATED: 2025-11-04 BY: Joe Negron <Joe@LogicWizards.NYC>
-#  UPDATED: 2026-12-04 v0.6.0 -Record, exit-code propagation, opt-in telemetry
+#  UPDATED: 2026-12-04 v0.6.1 path argument = root, "no tests ran" fails, ISO time
 # COMPANY: Logic Wizards <LogicWizards.NYC>
-#  VERSION: 0.6.0
+#  VERSION: 0.6.1
 #  LICENSE: MIT 
 #  USAGE: 
 #     Import-Module psst
 #     psst foundation                        # Run foundation tests
 #     psst 01 03 smoke                       # Run multiple test groups
+#     psst D:\repo smoke sanity              # A folder argument becomes -RootPath
 #     psst -Output Minimal                   # Run all with minimal output
 #     psst -Record -Note 'what changed'      # Full regression + TESTING.md entry
 #------------------------------------------------------------------------------
@@ -98,6 +99,30 @@ function Format-PsstCommand {
     $tokens -join ' '
 }
 
+function Resolve-PsstArguments {
+    # `psst D:\repo smoke` -> RootPath D:\repo, Patterns smoke. Only path-like tokens
+    # (rooted, or containing a separator / leading dot) count, so `psst tests` stays a name pattern.
+    param([string[]]$Patterns, [string]$RootPath, [bool]$RootPathBound)
+    $keep = @()
+    $root = $RootPath
+    $taken = $RootPathBound
+    foreach ($p in $Patterns) {
+        $pathLike = $p -and ([IO.Path]::IsPathRooted($p) -or $p -match '[\\/]' -or $p -match '^\.\.?$')
+        if ($pathLike -and (Test-Path -LiteralPath $p -PathType Container)) {
+            if ($taken) {
+                Write-Warning "[psst] Ignoring extra path '$p'; root is already '$root'"
+            } else {
+                $root = $p
+                $taken = $true
+            }
+            continue
+        }
+        $keep += $p
+    }
+    if ($keep.Count -eq 0) { $keep = @('ALL') }
+    [pscustomobject]@{ Patterns = $keep; RootPath = $root }
+}
+
 function New-PsstSummary {
     param(
         $Result,
@@ -105,14 +130,16 @@ function New-PsstSummary {
         [string]$Mode,
         [string]$RootPath
     )
-    $total   = [int]$Result.TotalCount
     $passed  = [int]$Result.PassedCount
     $failed  = [int]$Result.FailedCount
     $skipped = [int]$Result.SkippedCount
     $notRun  = try { [int]$Result.NotRunCount } catch { 0 }
+    # Pester's TotalCount includes tests filtered out by tag (NotRun); count only what executed
+    $total   = [math]::Max(0, [int]$Result.TotalCount - $notRun)
     $failedBlocks = try { [int]$Result.FailedBlocksCount + [int]$Result.FailedContainersCount } catch { 0 }
     $successRate = if ($total -gt 0) { [math]::Round(($passed / $total) * 100, 1) } else { 0 }
-    $isFailure = ($failed -gt 0) -or ($failedBlocks -gt 0) -or ($Result.Result -eq 'Failed')
+    $noTestsRan = ($passed + $failed) -eq 0 -and $failedBlocks -eq 0
+    $isFailure = $noTestsRan -or ($failed -gt 0) -or ($failedBlocks -gt 0) -or ($Result.Result -eq 'Failed')
     $pester = Get-Module Pester | Sort-Object Version -Descending | Select-Object -First 1
 
     [pscustomobject]@{
@@ -123,6 +150,8 @@ function New-PsstSummary {
         Mode          = $Mode
         Command       = $Command
         Root          = Split-Path $RootPath -Leaf
+        RootPath      = $RootPath
+        NoTestsRan    = $noTestsRan
         Total         = $total
         Passed        = $passed
         Failed        = $failed
@@ -144,17 +173,24 @@ function Write-PsstSummary {
              elseif ($rate -ge 80) { 'Yellow' }
              elseif ($rate -ge 50) { 'DarkYellow' }
              else { 'Red' }
-    $title = if ($Summary.Mode -eq 'OFF') { 'PESTER SUMMARY (psst mode: OFF)' } else { "TEST SUMMARY: {0}%" -f $rate }
+    $title = if ($Summary.NoTestsRan) { 'NO TESTS RAN' }
+             elseif ($Summary.Mode -eq 'OFF') { 'PESTER SUMMARY (psst mode: OFF)' }
+             else { "TEST SUMMARY: {0}%" -f $rate }
+    if ($Summary.NoTestsRan) { $color = 'Red' }
 
     Write-Host ""
     Write-Host ("="*80) -ForegroundColor Cyan
     Write-Host $title -ForegroundColor $color
     Write-Host ("="*80) -ForegroundColor Cyan
     Write-Host ("Command:       {0}" -f $Summary.Command) -ForegroundColor Gray
+    if ($Summary.RootPath) { Write-Host ("Root:          {0}" -f $Summary.RootPath) -ForegroundColor Gray }
     Write-Host ("Total Tests:   {0}" -f $Summary.Total) -ForegroundColor White
     Write-Host ("Passed:        {0}" -f $Summary.Passed) -ForegroundColor Green
     Write-Host ("Failed:        {0}" -f $Summary.Failed) -ForegroundColor $(if ($Summary.Failed -gt 0) { 'Red' } else { 'Gray' })
     Write-Host ("Skipped:       {0}" -f $Summary.Skipped) -ForegroundColor Yellow
+    if ($Summary.NotRun -gt 0) {
+        Write-Host ("Not run:       {0}  (filtered out by tag)" -f $Summary.NotRun) -ForegroundColor DarkGray
+    }
     if ($Summary.FailedBlocks -gt 0) {
         Write-Host ("Failed blocks: {0}" -f $Summary.FailedBlocks) -ForegroundColor Red
     }
@@ -173,7 +209,10 @@ function Write-PsstSummary {
     }
     Write-Host ("="*80) -ForegroundColor Cyan
     Write-Host "  - cmd: $($Summary.Command)" -ForegroundColor Gray
-    Write-Host "  - now: $((Get-Date).ToString('dd/MM/yyyy HH:mm:ss'))" -ForegroundColor Gray
+    if ($Summary.NoTestsRan) {
+        Write-Host "  - no tests ran: check the patterns/tags (psst unit|smoke|sanity|integration) and -RootPath" -ForegroundColor Red
+    }
+    Write-Host "  - now: $($Summary.Timestamp)" -ForegroundColor Gray
     if ($Context -and $Context.hostIP) {
         Write-Host "  - ip:  $($Context.hostIP)" -ForegroundColor DarkCyan
         if ($Context.vpnDetected) { Write-Host "  - vpn: detected" -ForegroundColor Magenta }
@@ -184,7 +223,7 @@ function Write-PsstSummary {
 function ConvertTo-PsstRecord {
     param($Summary, [string]$Note)
     $seconds = try { '{0:N2}s' -f $Summary.Duration.TotalSeconds } catch { [string]$Summary.Duration }
-    $status = if ($Summary.ExitCode -eq 0) { 'PASS' } else { 'FAIL' }
+    $status = if ($Summary.NoTestsRan) { 'FAIL · no tests ran' } elseif ($Summary.ExitCode -eq 0) { 'PASS' } else { 'FAIL' }
     $lines = @(
         "## $($Summary.Timestamp) · $status · $($Summary.SuccessRate)% ($($Summary.Passed)/$($Summary.Total))"
         "- cmd: ``$($Summary.Command)`` · root: ``$($Summary.Root)`` · mode: $($Summary.Mode)"
@@ -357,7 +396,11 @@ function psst {
     - Categories mapped to tags: 'smoke', 'integration', 'unit', 'sanity', 'cost', 'azure'
     
     When a category is specified, psst filters by Pester tags. If no files match by name,
-    psst falls back to tag-only filtering across all discovered test files.
+    psst queues all discovered files and lets the tag filter pick the tests.
+
+    A path-like argument that is an existing folder (rooted, or containing \ or /)
+    becomes -RootPath:  psst D:\repo smoke sanity  ==  psst smoke sanity -RootPath D:\repo
+    If no test executes (e.g. nothing carries the requested tag), the run fails: NO TESTS RAN.
 
     .PARAMETER Output
     Pester output verbosity: None, Minimal, Normal, Detailed, Diagnostic
@@ -464,7 +507,10 @@ function psst {
     } catch {
         Write-Warning "[psst] Could not set execution policy: $_"
     }
-    $RootPath = (Resolve-Path $RootPath).Path
+    $resolved = Resolve-PsstArguments -Patterns $Patterns -RootPath $RootPath -RootPathBound $PSBoundParameters.ContainsKey('RootPath')
+    $Patterns = $resolved.Patterns
+    $RootPath = (Resolve-Path $resolved.RootPath).Path
+    if ($RootPath.Length -gt 3) { $RootPath = $RootPath.TrimEnd('\', '/') }
     $useNetworkContext = $NetworkContext -or (Test-PsstEnvOn 'PSST_NETCTX')
 
     $invokedCommand = Format-PsstCommand -Patterns $Patterns -Bound $PSBoundParameters
@@ -590,7 +636,7 @@ function psst {
             if ($requestedTags.Count -gt 0) {
                 # Fall back to all tests; Pester will filter by tags
                 $selectedTests = $allTests
-                Write-Host "🧪 No files matched by name. Falling back to TAG filter only: $($requestedTags -join ', ')" -ForegroundColor Yellow
+                Write-Host "🧪 No file names matched; queuing all $($allTests.Count) file(s) and letting the tag filter pick tests: $($requestedTags -join ', ')" -ForegroundColor Yellow
             } else {
                 Write-Warning "No tests matched patterns: $($Patterns -join ', ')"
                 Write-Host "`nAvailable test files:" -ForegroundColor Yellow
@@ -607,11 +653,11 @@ function psst {
         } elseif ($requestedTags.Count -gt 0) {
             " (tags: $($requestedTags -join ', '))"
         } else { '' }
-        Write-Host "🧪 Running $($selectedTests.Count) test(s) matching patterns: $($Patterns -join ', ')$scopeMsg" -ForegroundColor Cyan
+        Write-Host "🧪 Queued $($selectedTests.Count) file(s) for patterns: $($Patterns -join ', ')$scopeMsg" -ForegroundColor Cyan
     }
 
     # Display selected tests
-    Write-Host "`nSelected tests:" -ForegroundColor Green
+    Write-Host "`nSelected files:" -ForegroundColor Green
     $selectedTests | Sort-Object Folder, Name | ForEach-Object {
         Write-Host "  ✓ [$($_.Folder)] $($_.Name)" -ForegroundColor DarkGray
     }

@@ -74,7 +74,22 @@ Describe 'psst discovery and selection' -Tag 'Integration' {
         $root = New-FixtureRepo 'tagged' @{ 'tests\a.Tests.ps1' = 'pass'; 'tests\b.Tests.ps1' = 'fail' }
         $r = Invoke-PsstChild $root 'unit'
         $r.ExitCode | Should -Be 0
-        $r.Output | Should -Match 'Falling back to TAG filter only: Unit'
+        $r.Output | Should -Match 'No file names matched; queuing all 2 file\(s\).*Unit'
+    }
+    It 'fails with NO TESTS RAN when no test carries the requested tag' {
+        $root = New-FixtureRepo 'notag' @{ 'tests\a.Tests.ps1' = 'pass' }
+        $r = Invoke-PsstChild $root 'smoke sanity'
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match 'NO TESTS RAN'
+        $r.Output | Should -Match 'Not run:\s+1'
+    }
+    It 'treats a folder argument as the root' {
+        $root = New-FixtureRepo 'patharg' @{ 'tests\a.Tests.ps1' = 'pass' }
+        $cmd = "Set-Location '$TestDrive'; Import-Module '$($script:psd1)' -Force; exit (psst '$root' unit -Output None)"
+        $out = & $script:pwsh -NoProfile -NonInteractive -Command $cmd 2>&1 | Out-String
+        $LASTEXITCODE | Should -Be 0
+        $out | Should -Match ([regex]::Escape("Root:          $root"))
+        $out | Should -Match 'Total Tests:\s+1'
     }
     It 'runs plain Pester when PSST_MODE=OFF' {
         $root = New-FixtureRepo 'modeoff' @{ 'tests\a.Tests.ps1' = 'pass' }

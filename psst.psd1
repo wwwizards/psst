@@ -1,6 +1,6 @@
 @{
     RootModule = 'psst.psm1'
-    ModuleVersion = '0.6.0'
+    ModuleVersion = '0.6.1'
     GUID = 'a1b2c3d4-5e6f-7890-abcd-ef1234567890'
     Author = 'Joe Negron'
     CompanyName = 'Logic Wizards'
@@ -21,6 +21,11 @@
             ProjectUri = 'https://github.com/wwwizards/psst'
             IconUri = ''
             ReleaseNotes = @'
+## v0.6.1 (2026-12-04)
+- A folder argument becomes -RootPath (psst D:\repo smoke sanity)
+- A run where no test executes fails with "NO TESTS RAN" (exit 1); Total excludes tag-filtered NotRun tests
+- Clearer selection wording (files queued vs tests run); summary shows Root; ISO 8601 "now"
+
 ## v0.6.0 (2026-12-04)
 - **-Record / -RecordPath / -Note**: prepend the run summary to TESTING.md, newest first (#1)
 - **Exit code**: sets $LASTEXITCODE; block/container failures now fail the run (#8)
