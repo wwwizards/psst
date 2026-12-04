@@ -7,9 +7,9 @@
 #           Optionally prepends each run summary to TESTING.md (-Record).
 # REQUIRES: Pester >= 5.7.0 (auto-installs if missing)
 #  CREATED: 2025-11-04 BY: Joe Negron <Joe@LogicWizards.NYC>
-#  UPDATED: 2026-12-04 v0.6.1 path argument = root, "no tests ran" fails, ISO time
+#  UPDATED: 2026-12-04 v0.6.2 PSST_COMPAT=0.5 legacy output contract (#11)
 # COMPANY: Logic Wizards <LogicWizards.NYC>
-#  VERSION: 0.6.1
+#  VERSION: 0.6.2
 #  LICENSE: MIT 
 #  USAGE: 
 #     Import-Module psst
@@ -50,6 +50,12 @@ function Test-PsstEnvOn {
     param([string]$Name)
     $value = [Environment]::GetEnvironmentVariable($Name)
     [bool]($value -and $value.ToUpper() -in @('ON', '1', 'TRUE', 'YES'))
+}
+
+function Test-PsstCompat {
+    # PSST_COMPAT=0.5 reproduces the v0.5.0 output contract for consumers (Phoenix)
+    # that parse the console or telemetry and can't change their code yet.
+    [bool]($env:PSST_COMPAT -and $env:PSST_COMPAT.Trim() -like '0.5*')
 }
 
 function Get-PsstFailedTests {
@@ -128,18 +134,20 @@ function New-PsstSummary {
         $Result,
         [string]$Command,
         [string]$Mode,
-        [string]$RootPath
+        [string]$RootPath,
+        [switch]$Compat
     )
     $passed  = [int]$Result.PassedCount
     $failed  = [int]$Result.FailedCount
     $skipped = [int]$Result.SkippedCount
     $notRun  = try { [int]$Result.NotRunCount } catch { 0 }
     # Pester's TotalCount includes tests filtered out by tag (NotRun); count only what executed
-    $total   = [math]::Max(0, [int]$Result.TotalCount - $notRun)
+    $total   = if ($Compat) { [int]$Result.TotalCount } else { [math]::Max(0, [int]$Result.TotalCount - $notRun) }
     $failedBlocks = try { [int]$Result.FailedBlocksCount + [int]$Result.FailedContainersCount } catch { 0 }
     $successRate = if ($total -gt 0) { [math]::Round(($passed / $total) * 100, 1) } else { 0 }
-    $noTestsRan = ($passed + $failed) -eq 0 -and $failedBlocks -eq 0
-    $isFailure = $noTestsRan -or ($failed -gt 0) -or ($failedBlocks -gt 0) -or ($Result.Result -eq 'Failed')
+    $noTestsRan = -not $Compat -and ($passed + $failed) -eq 0 -and $failedBlocks -eq 0
+    $isFailure = if ($Compat) { $failed -gt 0 }
+                 else { $noTestsRan -or ($failed -gt 0) -or ($failedBlocks -gt 0) -or ($Result.Result -eq 'Failed') }
     $pester = Get-Module Pester | Sort-Object Version -Descending | Select-Object -First 1
 
     [pscustomobject]@{
@@ -148,6 +156,7 @@ function New-PsstSummary {
         PesterVersion = if ($pester) { $pester.Version.ToString() } else { '' }
         PwshVersion   = $PSVersionTable.PSVersion.ToString()
         Mode          = $Mode
+        Compat        = [bool]$Compat
         Command       = $Command
         Root          = Split-Path $RootPath -Leaf
         RootPath      = $RootPath
@@ -165,8 +174,53 @@ function New-PsstSummary {
     }
 }
 
+function Write-PsstSummaryV05 {
+    # Exact v0.5.0 console shape (PSST_COMPAT=0.5)
+    param($Summary, $Context)
+    $line = "="*80
+    if ($Summary.Mode -eq 'OFF') {
+        Write-Host "`n$line" -ForegroundColor Cyan
+        Write-Host "PESTER SUMMARY (psst mode: OFF)" -ForegroundColor Yellow
+        Write-Host $line -ForegroundColor Cyan
+        Write-Host "Total Tests:   $($Summary.Total)" -ForegroundColor White
+        Write-Host "Passed:        $($Summary.Passed)" -ForegroundColor Green
+        Write-Host "Failed:        $($Summary.Failed)" -ForegroundColor $(if ($Summary.Failed -gt 0) { 'Red' } else { 'Gray' })
+        Write-Host "Skipped:       $($Summary.Skipped)" -ForegroundColor Yellow
+        Write-Host "Duration:      $($Summary.Duration)" -ForegroundColor White
+        Write-Host $line -ForegroundColor Cyan
+        return
+    }
+    $rate = $Summary.SuccessRate
+    $color = if ($rate -eq 100) { 'Green' } elseif ($rate -ge 80) { 'Yellow' } elseif ($rate -ge 50) { 'DarkYellow' } else { 'Red' }
+    Write-Host ""
+    Write-Host $line -ForegroundColor Cyan
+    Write-Host ("TEST SUMMARY: {0}%" -f $rate) -ForegroundColor $color
+    Write-Host $line -ForegroundColor Cyan
+    Write-Host ("Command:       {0}" -f $Summary.Command) -ForegroundColor Gray
+    Write-Host ("Total Tests:   {0}" -f $Summary.Total) -ForegroundColor White
+    Write-Host ("Passed:        {0}" -f $Summary.Passed) -ForegroundColor Green
+    Write-Host ("Failed:        {0}" -f $Summary.Failed) -ForegroundColor $(if ($Summary.Failed -gt 0) { 'Red' } else { 'Gray' })
+    Write-Host ("Skipped:       {0}" -f $Summary.Skipped) -ForegroundColor Yellow
+    Write-Host ("Duration:      {0}" -f $Summary.Duration) -ForegroundColor White
+    if ($Summary.Failed -gt 0 -and $Summary.FailedTests.Count -gt 0) {
+        Write-Host ""; Write-Host "Failed tests:" -ForegroundColor Red
+        $Summary.FailedTests | Select-Object -First 15 | ForEach-Object { Write-Host " - $_" -ForegroundColor DarkRed }
+        $remaining = $Summary.FailedTests.Count - 15
+        if ($remaining -gt 0) { Write-Host ("   ... (+{0} more)" -f $remaining) -ForegroundColor DarkRed }
+    }
+    Write-Host $line -ForegroundColor Cyan
+    Write-Host "  - cmd: $($Summary.Command)" -ForegroundColor Gray
+    Write-Host "  - now: $((Get-Date).ToString('dd/MM/yyyy HH:mm:ss'))" -ForegroundColor Gray
+    if ($Context -and $Context.hostIP) {
+        Write-Host "  - ip:  $($Context.hostIP)" -ForegroundColor DarkCyan
+        if ($Context.vpnDetected) { Write-Host "  - vpn: detected" -ForegroundColor Magenta }
+        if ($Context.natDetected) { Write-Host "  - nat: yes" -ForegroundColor DarkYellow }
+    }
+}
+
 function Write-PsstSummary {
     param($Summary, $Context)
+    if ($Summary.Compat) { return Write-PsstSummaryV05 -Summary $Summary -Context $Context }
     $rate = $Summary.SuccessRate
     $color = if ($Summary.ExitCode -ne 0 -and $rate -eq 100) { 'Red' }
              elseif ($rate -eq 100) { 'Green' }
@@ -315,12 +369,13 @@ function Complete-PsstRun {
         [switch]$NetworkContext,
         [switch]$Record,
         [string]$RecordPath,
-        [string]$Note
+        [string]$Note,
+        [switch]$Compat
     )
-    $summary = New-PsstSummary -Result $Result -Command $Command -Mode $Mode -RootPath $RootPath
+    $summary = New-PsstSummary -Result $Result -Command $Command -Mode $Mode -RootPath $RootPath -Compat:$Compat
 
     $context = $null
-    if ($Mode -eq 'ON' -and $NetworkContext) { $context = Get-PsstNetworkContext }
+    if ($Mode -eq 'ON' -and ($NetworkContext -or $Compat)) { $context = Get-PsstNetworkContext }
 
     if (-not $Quiet) { Write-PsstSummary -Summary $summary -Context $context }
 
@@ -348,17 +403,21 @@ function Complete-PsstRun {
                     vpnDetected = if ($context) { $context.vpnDetected } else { $false }
                     natDetected = if ($context) { $context.natDetected } else { $false }
                 }
-                $tenant  = if ($env:PSST_TENANT) { $env:PSST_TENANT } else { 'local' }
-                $project = if ($env:PSST_PROJECT) { $env:PSST_PROJECT } else { $summary.Root }
-                $phase   = if ($Phases -and $Phases.Count -gt 0) { ($Phases -join ',').ToLower() } else { 'all' }
+                $tenant  = if ($env:PSST_TENANT) { $env:PSST_TENANT } elseif ($Compat) { 'Phoenix-CPAs' } else { 'local' }
+                $project = if ($env:PSST_PROJECT) { $env:PSST_PROJECT } elseif ($Compat) { 'VDI-Manager' } else { $summary.Root }
+                $phase   = if ($Compat) { 'smoke' }
+                           elseif ($Phases -and $Phases.Count -gt 0) { ($Phases -join ',').ToLower() } else { 'all' }
                 $outcome = if ($summary.ExitCode -eq 0) { 'Success' } else { 'Failed' }
                 Write-TelemetryEvent -EventType 'Test' -Tenant $tenant -Project $project -Source 'Test' -Phase $phase `
                     -Result $outcome -Message "psst test run: $($summary.Passed)/$($summary.Total) passed" -Metadata $metadata
+                if ($Compat) { Write-Host "[TELEMETRY DEBUG] Write-TelemetryEvent completed" -ForegroundColor Magenta }
                 Write-Verbose "[psst] telemetry event written (tenant=$tenant project=$project phase=$phase)"
             } else {
+                if ($Compat) { Write-Host "[TELEMETRY DEBUG] Write-TelemetryEvent command not found" -ForegroundColor Yellow }
                 Write-Verbose "[psst] Write-TelemetryEvent not available; telemetry skipped"
             }
         } catch {
+            if ($Compat) { Write-Host "[TELEMETRY ERROR] $_" -ForegroundColor Red }
             Write-Verbose "[psst] telemetry error: $_"
         }
     }
@@ -472,6 +531,9 @@ function psst {
     - PSST_MODE=OFF   pure Pester passthrough (legacy name: PSST)
     - PSST_NETCTX=ON  network context (same as -NetworkContext)
     - PSST_TENANT / PSST_PROJECT  telemetry labels (defaults: 'local' / RootPath leaf)
+    - PSST_COMPAT=0.5 v0.5.0 output contract for legacy consumers: summary shape, exit rule
+                      (failed tests only), Total incl. NotRun, always-on network context,
+                      telemetry Phoenix-CPAs / VDI-Manager / smoke, no folder-argument root
     
     This keeps psst generic while allowing project-specific organization.
     #>
@@ -507,13 +569,19 @@ function psst {
     } catch {
         Write-Warning "[psst] Could not set execution policy: $_"
     }
-    $resolved = Resolve-PsstArguments -Patterns $Patterns -RootPath $RootPath -RootPathBound $PSBoundParameters.ContainsKey('RootPath')
-    $Patterns = $resolved.Patterns
-    $RootPath = (Resolve-Path $resolved.RootPath).Path
-    if ($RootPath.Length -gt 3) { $RootPath = $RootPath.TrimEnd('\', '/') }
+    $compat = Test-PsstCompat
+    if ($compat) {
+        $RootPath = (Resolve-Path $RootPath).Path
+    } else {
+        $resolved = Resolve-PsstArguments -Patterns $Patterns -RootPath $RootPath -RootPathBound $PSBoundParameters.ContainsKey('RootPath')
+        $Patterns = $resolved.Patterns
+        $RootPath = (Resolve-Path $resolved.RootPath).Path
+        if ($RootPath.Length -gt 3) { $RootPath = $RootPath.TrimEnd('\', '/') }
+    }
     $useNetworkContext = $NetworkContext -or (Test-PsstEnvOn 'PSST_NETCTX')
 
-    $invokedCommand = Format-PsstCommand -Patterns $Patterns -Bound $PSBoundParameters
+    $invokedCommand = if ($compat -and $MyInvocation.Line) { $MyInvocation.Line.Trim() }
+                      else { Format-PsstCommand -Patterns $Patterns -Bound $PSBoundParameters }
     $completeArgs = @{
         Command        = $invokedCommand
         RootPath       = $RootPath
@@ -523,6 +591,7 @@ function psst {
         Record         = $Record
         RecordPath     = $RecordPath
         Note           = $Note
+        Compat         = $compat
     }
 
     $psstMode = Get-PsstMode
@@ -636,7 +705,9 @@ function psst {
             if ($requestedTags.Count -gt 0) {
                 # Fall back to all tests; Pester will filter by tags
                 $selectedTests = $allTests
-                Write-Host "🧪 No file names matched; queuing all $($allTests.Count) file(s) and letting the tag filter pick tests: $($requestedTags -join ', ')" -ForegroundColor Yellow
+                $msg = if ($compat) { "🧪 No files matched by name. Falling back to TAG filter only: $($requestedTags -join ', ')" }
+                       else { "🧪 No file names matched; queuing all $($allTests.Count) file(s) and letting the tag filter pick tests: $($requestedTags -join ', ')" }
+                Write-Host $msg -ForegroundColor Yellow
             } else {
                 Write-Warning "No tests matched patterns: $($Patterns -join ', ')"
                 Write-Host "`nAvailable test files:" -ForegroundColor Yellow
@@ -653,11 +724,13 @@ function psst {
         } elseif ($requestedTags.Count -gt 0) {
             " (tags: $($requestedTags -join ', '))"
         } else { '' }
-        Write-Host "🧪 Queued $($selectedTests.Count) file(s) for patterns: $($Patterns -join ', ')$scopeMsg" -ForegroundColor Cyan
+        $msg = if ($compat) { "🧪 Running $($selectedTests.Count) test(s) matching patterns: $($Patterns -join ', ')$scopeMsg" }
+               else { "🧪 Queued $($selectedTests.Count) file(s) for patterns: $($Patterns -join ', ')$scopeMsg" }
+        Write-Host $msg -ForegroundColor Cyan
     }
 
     # Display selected tests
-    Write-Host "`nSelected files:" -ForegroundColor Green
+    Write-Host "`n$(if ($compat) { 'Selected tests:' } else { 'Selected files:' })" -ForegroundColor Green
     $selectedTests | Sort-Object Folder, Name | ForEach-Object {
         Write-Host "  ✓ [$($_.Folder)] $($_.Name)" -ForegroundColor DarkGray
     }

@@ -6,6 +6,14 @@ Full regression: `psst -Record -Note '<what changed / expected result>'`
 
 <!-- psst:runs -->
 
+## 2026-12-04T11:50:25-05:00 · PASS · 100% (35/35)
+- cmd: `psst -Output 'Minimal' -Record` · root: `psst` · mode: ON
+- psst 0.6.2 · Pester 6.2.0 · pwsh 7.4.22
+- note: v0.6.2: PSST_COMPAT=0.5 v0.5.0 output contract for Phoenix; promotion flow dev->qa->uat->main; expect all green
+  > Tests Passed: 35, Failed: 0, Skipped: 0, NotRun: 0
+  > Duration: 43.15s
+  > TEST SUMMARY: 100%
+
 ## 2026-12-04T11:12:48-05:00 · PASS · 100% (30/30)
 - cmd: `psst -Output 'Minimal' -Record` · root: `psst` · mode: ON
 - psst 0.6.1 · Pester 6.2.0 · pwsh 7.4.22

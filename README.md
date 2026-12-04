@@ -5,6 +5,9 @@
 ## Overview
 **psst** (PowerShell Script Tester) is a smart Pester test runner with fuzzy pattern matching and network context telemetry. No more typing full paths - just use keywords!
 
+**v0.6.2:**
+- 🧷 **`PSST_COMPAT=0.5`**: one environment variable keeps the v0.5.0 output contract on hosts whose scripts parse it
+
 **v0.6.1 fixes:**
 - 📁 **Folder argument = root**: `psst D:\repo smoke sanity` tests that repo
 - 🛑 **NO TESTS RAN fails**: a run where nothing executed exits `1` instead of passing at 0%
@@ -257,6 +260,19 @@ Opt in to public IP / VPN / NAT in the footer and telemetry (same as `$env:PSST_
 | `PSST_NETCTX` | off | `ON` = same as `-NetworkContext` |
 | `PSST_TENANT` | `local` | Telemetry tenant label (only if `Write-TelemetryEvent` is loaded) |
 | `PSST_PROJECT` | leaf of `-RootPath` | Telemetry project label |
+| `PSST_COMPAT` | off | `0.5` = v0.5.0 output contract for consumers that can't change yet (see below) |
+
+## Upgrading consumers from v0.5.0 (`PSST_COMPAT`)
+
+v0.6.x changes what some consumers may depend on: the exit rule (failing blocks/files and zero-test runs now fail), `Total Tests` (excludes tag-filtered tests), summary lines (`Root:`, `Not run:`, ISO time), selection wording, opt-in network context and telemetry labels.
+
+Set one machine-level variable on hosts whose scripts parse psst output, and they keep the v0.5.0 contract with no code changes:
+
+```powershell
+[Environment]::SetEnvironmentVariable('PSST_COMPAT', '0.5', 'Machine')   # or 'User'
+```
+
+With `PSST_COMPAT=0.5` psst reproduces v0.5.0: summary layout and `dd/MM/yyyy` time, exit `1` only for failed tests, `Total` = Pester `TotalCount`, original selection wording, folder arguments stay name patterns, network context always on, and telemetry `Phoenix-CPAs` / `VDI-Manager` / `smoke` with `[TELEMETRY DEBUG]` lines (`PSST_TENANT`/`PSST_PROJECT` still override). Return values and `-PassThru` are unchanged in both modes; `-Record` still works. One known difference: the "Failed tests:" entries use the current `[file] Describe.It` format, because v0.5.0's list was mostly empty under Pester 5+. Remove the variable once the consumer is migrated.
 
 ## Troubleshooting: psst Mode Toggle
 
@@ -310,6 +326,7 @@ Telemetry is displayed in the test summary footer:
 If `Write-TelemetryEvent` (psstel) is loaded, each run also writes a telemetry event labelled with `PSST_TENANT` / `PSST_PROJECT` and the requested categories as the phase.
 
 ## Version History
+- **v0.6.2** (2026-12-04) - `PSST_COMPAT=0.5` keeps the v0.5.0 output contract for consumers that can't change yet
 - **v0.6.1** (2026-12-04) - folder argument becomes `-RootPath`; "NO TESTS RAN" fails the run; Total excludes tag-filtered tests; ISO time in summary
 - **v0.6.0** (2026-12-04) - `-Record` TESTING.md run log, `$LASTEXITCODE` and block/container failures, opt-in network context, `PSST_MODE`, side-by-side installer, self-tests
 - **v0.5.0** (2025-11-14) - **Category-based testing** via Pester tags (`smoke`, `integration`, `unit`, `sanity`), network context telemetry, VPN/NAT detection, Pester >= 5.7.0 dependency

@@ -1,6 +1,6 @@
 @{
     RootModule = 'psst.psm1'
-    ModuleVersion = '0.6.1'
+    ModuleVersion = '0.6.2'
     GUID = 'a1b2c3d4-5e6f-7890-abcd-ef1234567890'
     Author = 'Joe Negron'
     CompanyName = 'Logic Wizards'
@@ -21,6 +21,9 @@
             ProjectUri = 'https://github.com/wwwizards/psst'
             IconUri = ''
             ReleaseNotes = @'
+## v0.6.2 (2026-12-04)
+- PSST_COMPAT=0.5 reproduces the v0.5.0 output contract (summary, exit rule, Total, wording, network context, telemetry labels) for consumers that can't change yet
+
 ## v0.6.1 (2026-12-04)
 - A folder argument becomes -RootPath (psst D:\repo smoke sanity)
 - A run where no test executes fails with "NO TESTS RAN" (exit 1); Total excludes tag-filtered NotRun tests

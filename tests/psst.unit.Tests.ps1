@@ -104,6 +104,29 @@ Describe 'New-PsstSummary' -Tag 'Unit' {
         $s.SuccessRate | Should -Be 100
         $s.ExitCode | Should -Be 0
     }
+    It 'keeps the v0.5.0 Total and exit rule with -Compat' {
+        $r = New-FakeResult -Passed 0 -NotRun 22 -FailedBlocks 1 -Outcome 'Failed'
+        $s = & $m { param($r) New-PsstSummary -Result $r -Command 'psst' -Mode 'ON' -RootPath 'C:\x\repo' -Compat } $r
+        $s.Total | Should -Be 22
+        $s.NoTestsRan | Should -BeFalse
+        $s.ExitCode | Should -Be 0
+    }
+}
+
+Describe 'Test-PsstCompat' -Tag 'Unit' {
+    BeforeEach { $script:savedCompat = $env:PSST_COMPAT }
+    AfterEach { $env:PSST_COMPAT = $script:savedCompat }
+
+    It 'is off by default' {
+        $env:PSST_COMPAT = $null
+        & $m { Test-PsstCompat } | Should -BeFalse
+    }
+    It 'accepts 0.5 and 0.5.0' {
+        $env:PSST_COMPAT = '0.5'
+        & $m { Test-PsstCompat } | Should -BeTrue
+        $env:PSST_COMPAT = '0.5.0'
+        & $m { Test-PsstCompat } | Should -BeTrue
+    }
 }
 
 Describe 'Resolve-PsstArguments' -Tag 'Unit' {

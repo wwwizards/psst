@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.6.2] - 2026-12-04
+
+Issue: [#11](https://github.com/wwwizards/psst/issues/11)
+
+### Added
+- `PSST_COMPAT=0.5` environment switch. Hosts whose scripts parse psst output (Phoenix) keep the v0.5.0 contract after upgrading, with no code changes on their side:
+  - summary layout and `dd/MM/yyyy` time (no `Root:`, `Not run:`, `Failed blocks:` or NO TESTS RAN);
+  - exit `1` only for failed tests; `Total` = Pester `TotalCount`;
+  - original selection wording; folder arguments stay name patterns;
+  - network context always on; telemetry `Phoenix-CPAs` / `VDI-Manager` / `smoke` plus `[TELEMETRY DEBUG]` lines (`PSST_TENANT`/`PSST_PROJECT` still override).
+- Tag `v0.5.0` on `main` as the rollback point.
+
 ## [0.6.1] - 2026-12-04
 
 Issue: [#10](https://github.com/wwwizards/psst/issues/10)

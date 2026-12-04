@@ -124,3 +124,44 @@ Describe 'psst -Record' -Tag 'Integration' {
         Join-Path $root 'docs\RUNS.md' | Should -Exist
     }
 }
+
+Describe 'PSST_COMPAT=0.5 (v0.5.0 output contract)' -Tag 'Integration' {
+    BeforeAll {
+        # Stubs keep the test offline and capture what telemetry would receive
+        $script:stubs = @(
+            'function global:Get-NetworkContext { [pscustomobject]@{ PublicIp = ''203.0.113.7''; IsVpnDetected = $false; IsLikelyNATed = $false } }'
+            'function global:Write-TelemetryEvent { param($EventType, $Tenant, $Project, $Source, $Phase, $Result, $Message, $Metadata) Write-Host "TEL:$Tenant|$Project|$Phase|$Result|total=$($Metadata.total)" }'
+        ) -join '; '
+        function Invoke-CompatChild([string]$Root, [string]$Arguments = '') {
+            $saved = $env:PSST_COMPAT
+            $env:PSST_COMPAT = '0.5'
+            try {
+                $cmd = "$script:stubs; Import-Module '$($script:psd1)' -Force; exit (psst $Arguments -RootPath '$Root' -Output None)"
+                $out = & $script:pwsh -NoProfile -NonInteractive -Command $cmd 2>&1 | Out-String
+                [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $out }
+            } finally { $env:PSST_COMPAT = $saved }
+        }
+    }
+
+    It 'reproduces the v0.5.0 summary, wording, network line and Phoenix telemetry' {
+        $root = New-FixtureRepo 'compat' @{ 'tests\a.Tests.ps1' = 'pass' }
+        $r = Invoke-CompatChild $root 'smoke'
+        $r.ExitCode | Should -Be 0
+        $r.Output | Should -Match 'No files matched by name\. Falling back to TAG filter only: Smoke'
+        $r.Output | Should -Match 'Selected tests:'
+        $r.Output | Should -Match 'TEST SUMMARY: 0%'
+        $r.Output | Should -Match 'Total Tests:\s+1'
+        $r.Output | Should -Match '  - now: \d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2}'
+        $r.Output | Should -Match '  - ip:  203\.0\.113\.7'
+        $r.Output | Should -Match 'TEL:Phoenix-CPAs\|VDI-Manager\|smoke\|Success\|total=1'
+        $r.Output | Should -Match '\[TELEMETRY DEBUG\] Write-TelemetryEvent completed'
+        $r.Output | Should -Not -Match 'NO TESTS RAN|Root:|Not run:'
+    }
+    It 'keeps the v0.5.0 exit rule: a test file that fails to load does not fail the run' {
+        $root = New-FixtureRepo 'compatblock' @{ 'tests\a.Tests.ps1' = 'pass' }
+        Set-Content (Join-Path $root 'tests\z.Tests.ps1') "Describe 'unparsable' {" -Encoding utf8
+        $r = Invoke-CompatChild $root
+        $r.ExitCode | Should -Be 0
+        $r.Output | Should -Not -Match 'Failed blocks:'
+    }
+}

@@ -1,12 +1,14 @@
 # AGENTS.md — psst
 
-> **UPDATED:** 2026-12-04 (v0.6.0). Instructions for any AI agent or contributor (VS Code Copilot, Claude Code, GPT CLI, humans).
+> **UPDATED:** 2026-12-04 (v0.6.2). Instructions for any AI agent or contributor (VS Code Copilot, Claude Code, GPT CLI, humans).
 
 ## What this repo is
 `psst` is a PowerShell module that wraps Pester. It discovers `*.Tests.ps1` files recursively, selects them by fuzzy filename or category tag, prints one summary block, and can prepend that summary to `TESTING.md`. Other repos and scripts consume the **installed** module, so treat its behaviour as a public API.
 
 ## Branching and versions
-- Work on `dev`; `main` is the released version consumers rely on. Merge `dev` → `main` only when the owner approves.
+- Promotion flow: `dev` → `qa` → `uat` → `main`, one PR per hop. Never commit straight to `qa`, `uat` or `main`.
+- `main` is what consumers pull. **Phoenix installs psst from `main` automatically**, so merging to `main` is a deployment. Phoenix hosts need `PSST_COMPAT=0.5` set *before* a v0.6+ merge reaches `main`.
+- Releases are tagged on `main` (`v0.5.0`, ...). To roll back: `git checkout v0.5.0` and run `Install-psst.ps1 -Force`, after removing the newer version folder (the highest installed version wins).
 - **One session = one version bump** in `psst.psd1` (`ModuleVersion`), the `psst.psm1` / `Install-psst.ps1` headers, `CHANGELOG.md`, and the README version history.
 - Every change maps to a GitHub issue: https://github.com/wwwizards/psst/issues. The target version is in the issue title. Reference it in the commit (`(#n)`).
 - Don't install a `dev` build over the user's profile unless asked. Installs are side by side per version, and `Import-Module psst` picks the highest one. Test with the working copy instead (below).
@@ -28,6 +30,7 @@
 ## Coding rules
 - PowerShell 7+, Pester ≥ 5.7.0. Keep `psst` the only exported function; helpers stay private in `psst.psm1`.
 - Never call `exit` inside the module: it closes the user's shell. Return 0/1 and set `$global:LASTEXITCODE`.
+- **Output contract:** with `PSST_COMPAT=0.5`, psst must match v0.5.0's console lines, exit rule and telemetry (`Write-PsstSummaryV05`). Put new output behind the non-compat path, and keep the compat integration tests green.
 - No outbound network calls unless the user opts in (`-NetworkContext` / `PSST_NETCTX=ON`).
 - Write files as UTF-8 without BOM (`[IO.File]::WriteAllText(path, text, (New-Object Text.UTF8Encoding $false))`).
 - Keep the A2M8 header block (PURPOSE / ABSTRACT / CREATED / UPDATED / VERSION) on scripts and update `UPDATED` and `VERSION`.

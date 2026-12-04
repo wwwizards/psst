@@ -3,7 +3,7 @@ description: psst module - PowerShell Script Tester with network telemetry
 applyTo: '**/psst/**'
 requires:
   - '.github/copilot-instructions.md'
-version: 0.6.1
+version: 0.6.2
 tags: [testing, pester, smoke, integration, telemetry]
 status: active
 lastModified: 2026-12-04
@@ -43,6 +43,7 @@ pwsh -NoProfile -File tools/Test-Psst.ps1 -Record -Note 'what changed'
 
 ### Network Telemetry (opt-in since v0.6.0)
 - **Off by default**: no outbound calls unless `-NetworkContext` or `$env:PSST_NETCTX = 'ON'`
+- **Legacy consumers**: `$env:PSST_COMPAT = '0.5'` restores the v0.5.0 output contract (always-on network context, Phoenix telemetry labels, old summary/exit rule)
 - **Public IP detection**: via `Get-NetworkContext` if loaded, else `icanhazip.com`
 - **VPN detection / NAT status**: only via `Get-NetworkContext`
 - **Telemetry events**: only if `Write-TelemetryEvent` (psstel) is loaded; labels from `PSST_TENANT` (default `local`) and `PSST_PROJECT` (default RootPath leaf)
