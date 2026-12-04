@@ -6,7 +6,7 @@
 **psst** (PowerShell Script Tester) is a smart Pester test runner with fuzzy pattern matching and network context telemetry. No more typing full paths - just use keywords!
 
 **v0.6.3:**
-- 🧊 **Cold start**: `tools/Install-PsstPrereqs.ps1` installs Pester >= 5.7.0 before psst is imported (fresh hosts ship 3.4.0)
+- 🧊 **Cold start**: `Import-Module psst` works on a fresh host (Windows ships Pester 3.4.0); missing Pester >= 5.7.0 is installed by `tools/Install-PsstPrereqs.ps1` (`PSST_NO_AUTOINSTALL=1` opts out)
 
 **v0.6.2:**
 - 🧷 **`PSST_COMPAT=0.5`**: one environment variable keeps the v0.5.0 output contract on hosts whose scripts parse it
@@ -77,16 +77,16 @@ Import-Module psst -Force                   # other open sessions: pick up an up
 To test a branch without installing, import the working copy: `Import-Module .\psst.psd1 -Force`.
 
 ### Cold start (fresh host or pipeline)
-`psst.psd1` requires Pester >= 5.7.0, and Windows ships only 3.4.0, so `Import-Module psst` fails until Pester is updated. `Install-psst.ps1` and `tools/Test-Psst.ps1` take care of it; if you import psst any other way, run the prereq script first:
+Windows ships Pester 3.4.0; psst needs >= 5.7.0. Every entry point handles that: `Install-psst.ps1`, `tools/Test-Psst.ps1`, and a plain `Import-Module psst` all run `tools/Install-PsstPrereqs.ps1`, which installs Pester from PSGallery if it is missing. Nothing extra is needed in a pull-and-go pipeline:
 
 ```powershell
 git clone https://github.com/wwwizards/psst.git     # full clone: the compat parity test needs tag v0.5.0
-pwsh -NoProfile -File psst/tools/Install-PsstPrereqs.ps1             # Pester >= 5.7.0 (exit 0 = ready)
-pwsh -NoProfile -File psst/Install-psst.ps1 -NoImport                # or: Import-Module ./psst/psst.psd1
-pwsh -NoProfile -File psst/tools/Test-Psst.ps1                       # optional self-test
+Import-Module ./psst/psst.psd1                       # installs Pester >= 5.7.0 on first use if needed
+# or: pwsh -NoProfile -File psst/Install-psst.ps1 -NoImport   # install the module for the user
+pwsh -NoProfile -File psst/tools/Test-Psst.ps1       # optional self-test
 ```
 
-`Install-PsstPrereqs.ps1 -CheckOnly` reports without installing (exit 2 if missing). Offline hosts: copy a Pester >= 5.7.0 folder into a path in `$env:PSModulePath`, then use `Install-psst.ps1 -SkipPrereqs`.
+`Install-PsstPrereqs.ps1 -CheckOnly` reports without installing (exit 2 if missing). Locked-down or offline hosts: set `PSST_NO_AUTOINSTALL=1` so import fails with instructions instead of installing, copy a Pester >= 5.7.0 folder into a path in `$env:PSModulePath`, and use `Install-psst.ps1 -SkipPrereqs`.
 
 ### Add to Profile (Auto-Load)
 Add to your `$PROFILE` to make `psst` available in every session:

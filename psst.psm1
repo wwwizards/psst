@@ -3,11 +3,12 @@
 #------------------------------------------------------------------------------
 #  PURPOSE: Smart Pester test runner with fuzzy pattern matching
 # ABSTRACT: Discovers *.Tests.ps1 files and provides fuzzy matching for easy
-#           test execution. Checks for Pester dependency and installs if needed.
+#           test execution. On import, installs Pester >= 5.7.0 if missing (via
+#           tools\Install-PsstPrereqs.ps1) and loads it, so a cold host works.
 #           Optionally prepends each run summary to TESTING.md (-Record).
-# REQUIRES: Pester >= 5.7.0 (auto-installs if missing)
+# REQUIRES: Pester >= 5.7.0 (auto-installs if missing; PSST_NO_AUTOINSTALL=1 disables)
 #  CREATED: 2025-11-04 BY: Joe Negron <Joe@LogicWizards.NYC>
-#  UPDATED: 2026-12-04 v0.6.3 version bump; cold-start prereqs live in tools\Install-PsstPrereqs.ps1 (#14)
+#  UPDATED: 2026-12-04 v0.6.3 direct Import-Module bootstraps Pester on cold hosts (#14)
 # COMPANY: Logic Wizards <LogicWizards.NYC>
 #  VERSION: 0.6.3
 #  LICENSE: MIT 
@@ -20,17 +21,23 @@
 #     psst -Record -Note 'what changed'      # Full regression + TESTING.md entry
 #------------------------------------------------------------------------------
 
-# Check for Pester dependency and install if missing
-if (-not (Get-Module -ListAvailable -Name Pester | Where-Object { $_.Version -ge '5.7.0' })) {
-    Write-Warning "Pester >= 5.7.0 not found. Installing Pester..."
-    try {
-        Install-Module -Name Pester -MinimumVersion 5.7.0 -Scope CurrentUser -Force -SkipPublisherCheck
-        Write-Host "✓ Pester installed successfully" -ForegroundColor Green
-    } catch {
-        Write-Error "Failed to install Pester: $_"
-        throw
-    }
+# Pester >= 5.7.0 bootstrap. psst.psd1 deliberately has no RequiredModules entry: on a cold host
+# (Windows ships Pester 3.4.0) that entry fails Import-Module before this code can run, which
+# breaks pipelines that clone and import directly. Installing is delegated to the one explicit
+# script (tools\Install-PsstPrereqs.ps1, shipped with the module); PSST_NO_AUTOINSTALL=1 disables it.
+$script:MinPester = [version]'5.7.0'
+$script:PrereqScript = Join-Path $PSScriptRoot 'tools\Install-PsstPrereqs.ps1'
+if (-not (Get-Module Pester -ListAvailable | Where-Object { $_.Version -ge $script:MinPester })) {
+    $noAuto = $env:PSST_NO_AUTOINSTALL -and $env:PSST_NO_AUTOINSTALL.ToUpper() -in @('ON', '1', 'TRUE', 'YES')
+    $hint = "psst needs Pester >= $($script:MinPester). Run: pwsh -NoProfile -File `"$($script:PrereqScript)`""
+    if ($noAuto) { throw "$hint  (auto-install disabled by PSST_NO_AUTOINSTALL)" }
+    if (-not (Test-Path -LiteralPath $script:PrereqScript)) { throw "$hint  (script not found; reinstall psst)" }
+    & $script:PrereqScript -MinimumVersion $script:MinPester
+    if ($LASTEXITCODE -ne 0) { throw "$hint  (bootstrap exit code $LASTEXITCODE)" }
 }
+# Make sure the session uses Pester 5.7+, not an older copy that is already loaded or found first
+Get-Module Pester | Where-Object { $_.Version -lt $script:MinPester } | Remove-Module -Force
+Import-Module Pester -MinimumVersion $script:MinPester -Global -ErrorAction Stop
 
 $script:PsstVersion = try {
     (Import-PowerShellDataFile (Join-Path $PSScriptRoot 'psst.psd1')).ModuleVersion

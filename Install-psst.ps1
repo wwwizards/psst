@@ -82,10 +82,12 @@ if (Test-Path $DestPath) {
 
 New-Item -ItemType Directory -Path $DestPath -Force | Out-Null
 
-foreach ($file in @('psst.psm1', 'psst.psd1', 'README.md', 'CHANGELOG.md')) {
+foreach ($file in @('psst.psm1', 'psst.psd1', 'README.md', 'CHANGELOG.md', 'tools\Install-PsstPrereqs.ps1')) {
     $src = Join-Path $SourcePath $file
     if (Test-Path $src) {
-        Copy-Item $src -Destination $DestPath -Force
+        $dst = Join-Path $DestPath $file
+        New-Item (Split-Path $dst -Parent) -ItemType Directory -Force | Out-Null
+        Copy-Item $src -Destination $dst -Force
         Write-Host "  ✓ Copied $file" -ForegroundColor Green
     } else {
         Write-Warning "  ⚠ $file not found, skipping"

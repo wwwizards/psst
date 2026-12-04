@@ -7,9 +7,8 @@
     Copyright = '(c) 2025-2026 Logic Wizards. All rights reserved.'
     Description = 'psst - PowerShell Script Tester. Smart Pester test runner with fuzzy pattern matching, network context telemetry, and auto-discovery. Run tests as easy as: psst foundation, psst 01, psst smoke.'
     PowerShellVersion = '7.0'
-    RequiredModules = @(
-        @{ ModuleName='Pester'; ModuleVersion='5.7.0' }
-    )
+    # No RequiredModules: Pester >= 5.7.0 is bootstrapped by psst.psm1 via tools\Install-PsstPrereqs.ps1,
+    # because a RequiredModules entry fails the import on cold hosts before that code can run.
     FunctionsToExport = @('psst')
     CmdletsToExport = @()
     VariablesToExport = @()
@@ -22,7 +21,8 @@
             IconUri = ''
             ReleaseNotes = @'
 ## v0.6.3 (2026-12-04)
-- Cold start: tools\Install-PsstPrereqs.ps1 installs Pester >= 5.7.0 before psst is imported; Install-psst.ps1 and tools\Test-Psst.ps1 call it (#14)
+- Cold start: tools\Install-PsstPrereqs.ps1 installs Pester >= 5.7.0 (PSGallery only); Install-psst.ps1 and tools\Test-Psst.ps1 call it (#14)
+- Direct Import-Module psst also works on a cold host: RequiredModules removed, the module runs the same script when Pester is missing and loads Pester >= 5.7.0 explicitly (PSST_NO_AUTOINSTALL=1 opts out)
 - .HANDOFF\ (STATE, FEATURE, DESIGN, PROTOCOL, SESSIONS) and AGENTS.md cold-start section
 
 ## v0.6.2 (2026-12-04)

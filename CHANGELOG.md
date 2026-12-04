@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Issue: [#14](https://github.com/wwwizards/psst/issues/14)
 
 ### Fixed
-- Cold start: `psst.psd1` requires Pester 5.7.0, so on a host with only the built-in Pester 3.4.0, `Import-Module psst` failed before psst's own Pester auto-install could run. The new `tools/Install-PsstPrereqs.ps1` installs Pester >= 5.7.0 first (`-CheckOnly` reports without installing, exit 2). `Install-psst.ps1` (unless `-SkipPrereqs`) and `tools/Test-Psst.ps1` run it.
+- Cold start: `psst.psd1` required Pester 5.7.0, so on a host with only the built-in Pester 3.4.0, `Import-Module psst` failed before psst's own Pester auto-install could run. `RequiredModules` is removed: a direct `Import-Module psst` now installs Pester >= 5.7.0 if missing (from PSGallery, via `tools/Install-PsstPrereqs.ps1`), unloads any older loaded Pester and imports Pester >= 5.7.0. Set `PSST_NO_AUTOINSTALL=1` to get a clear error with the fix-up command instead of an install.
+- New `tools/Install-PsstPrereqs.ps1` is the only place Pester gets installed (`-CheckOnly` reports without installing, exit 2). `Install-psst.ps1` (unless `-SkipPrereqs`), `tools/Test-Psst.ps1` and module import run it; the installer copies it into the installed module.
 
 ### Added
 - `.HANDOFF/` (README, PROTOCOL, STATE, FEATURE, DESIGN, SESSIONS) so a new agent or contributor can resume from a clean checkout. FEATURE carries the triage of the 261204 code review (CR-001..CR-012).

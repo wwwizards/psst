@@ -222,5 +222,49 @@ Describe 'Cold start (tools\Install-PsstPrereqs.ps1, Install-psst.ps1)' -Tag 'In
         $out | Should -Match '\[psst prereqs\] Pester .* OK'
         $version = (Import-PowerShellDataFile $script:psd1).ModuleVersion
         Join-Path $dest "psst\$version\psst.psd1" | Should -Exist
+        Join-Path $dest "psst\$version\tools\Install-PsstPrereqs.ps1" | Should -Exist
+    }
+}
+
+Describe 'Cold start: direct Import-Module psst' -Tag 'Integration' {
+    BeforeAll {
+        $script:repo = Split-Path $script:psd1 -Parent
+        # Simulated cold host: only system module paths, so the newest visible Pester is the inbox 3.4.0 (or none)
+        $script:coldPaths = (($env:PSModulePath -split [IO.Path]::PathSeparator) |
+            Where-Object { $_ -and $_ -notlike "$HOME*" }) -join [IO.Path]::PathSeparator
+        $script:coldHasPester = [bool](& $script:pwsh -NoProfile -NonInteractive -Command "`$env:PSModulePath = '$script:coldPaths'; Get-Module Pester -ListAvailable | Where-Object Version -ge '5.7.0'")
+        function script:Invoke-ColdImport([string]$Psd1, [string]$NoAuto) {
+            $cmd = "`$env:PSModulePath = '$script:coldPaths'; `$env:PSST_NO_AUTOINSTALL = '$NoAuto'; " +
+                   "try { Import-Module '$Psd1' -ErrorAction Stop; 'IMPORTED' } catch { 'ERROR: ' + `$_.Exception.Message }"
+            & $script:pwsh -NoProfile -NonInteractive -Command $cmd 2>&1 | Out-String
+        }
+    }
+
+    It 'gives psst''s own clear error (not a RequiredModules error) when Pester is missing and auto-install is off' {
+        if ($script:coldHasPester) { Set-ItResult -Skipped -Because 'Pester >= 5.7.0 is installed for all users here' }
+        $out = Invoke-ColdImport -Psd1 $script:psd1 -NoAuto '1'
+        $out | Should -Match 'ERROR: psst needs Pester >= 5\.7\.0\. Run: pwsh -NoProfile -File .*Install-PsstPrereqs\.ps1'
+        $out | Should -Match 'auto-install disabled by PSST_NO_AUTOINSTALL'
+        $out | Should -Not -Match 'required module'
+    }
+
+    It 'runs tools\Install-PsstPrereqs.ps1 on import when Pester is missing, and fails clearly if it does' {
+        if ($script:coldHasPester) { Set-ItResult -Skipped -Because 'Pester >= 5.7.0 is installed for all users here' }
+        $mod = Join-Path $TestDrive 'stubmod'
+        New-Item (Join-Path $mod 'tools') -ItemType Directory -Force | Out-Null
+        Copy-Item (Join-Path $script:repo 'psst.psm1'), $script:psd1 -Destination $mod
+        $marker = Join-Path $TestDrive 'prereqs-called.txt'
+        Set-Content (Join-Path $mod 'tools\Install-PsstPrereqs.ps1') "param([version]`$MinimumVersion) Set-Content '$marker' `$MinimumVersion; exit 1"
+        $out = Invoke-ColdImport -Psd1 (Join-Path $mod 'psst.psd1') -NoAuto ''
+        Get-Content $marker | Should -Be '5.7.0'
+        $out | Should -Match 'ERROR: psst needs Pester >= 5\.7\.0.*bootstrap exit code 1'
+    }
+
+    It 'replaces an already-loaded older Pester with Pester >= 5.7.0' {
+        $cmd = "Import-Module Pester -MaximumVersion 4.99 -ErrorAction SilentlyContinue; Import-Module '$script:psd1' -ErrorAction Stop; " +
+               "(Get-Module Pester | ForEach-Object { `$_.Version.ToString() }) -join ','"
+        $loaded = (& $script:pwsh -NoProfile -NonInteractive -Command $cmd 2>&1 | Select-Object -Last 1).ToString().Trim()
+        $loaded | Should -Not -BeNullOrEmpty
+        foreach ($v in $loaded -split ',') { [version]$v | Should -BeGreaterOrEqual ([version]'5.7.0') }
     }
 }

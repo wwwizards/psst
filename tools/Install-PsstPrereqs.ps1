@@ -2,10 +2,11 @@
 # SCRIPT: tools\Install-PsstPrereqs.ps1
 #------------------------------------------------------------------------------
 #  PURPOSE: Make sure Pester >= 5.7.0 is available before psst is imported
-# ABSTRACT: psst.psd1 lists Pester 5.7.0 in RequiredModules, so on a cold machine
-#           (Windows ships Pester 3.4.0) Import-Module psst fails before psst's own
-#           auto-install can run. Install-psst.ps1 and tools\Test-Psst.ps1 call this
-#           first; pipelines that git-pull and go can call it directly.
+# ABSTRACT: The single place psst installs Pester (PSGallery only). Windows ships
+#           Pester 3.4.0, too old for psst. Called by Install-psst.ps1, by
+#           tools\Test-Psst.ps1, and by psst.psm1 on import when Pester is missing,
+#           so pipelines that git-pull and Import-Module directly need no extra step.
+#           Shipped inside the installed module (tools\).
 #  CREATED: 2026-12-04 BY: Joe Negron <Joe@LogicWizards.NYC>
 #  UPDATED: 2026-12-04 v0.6.3 initial version (#14)
 # COMPANY: Logic Wizards <LogicWizards.NYC>
@@ -54,9 +55,10 @@ if ($CheckOnly) {
 
 try {
     if (Get-Command Install-PSResource -ErrorAction SilentlyContinue) {
-        Install-PSResource -Name Pester -Version "[$MinimumVersion,)" -Scope $Scope -TrustRepository -Quiet
+        Install-PSResource -Name Pester -Version "[$MinimumVersion,)" -Repository PSGallery -Scope $Scope -TrustRepository -Quiet
     } else {
-        Install-Module -Name Pester -MinimumVersion $MinimumVersion -Scope $Scope -Force -SkipPublisherCheck -AllowClobber
+        # -SkipPublisherCheck is Pester's documented requirement when the inbox 3.4.0 (different signer) is present
+        Install-Module -Name Pester -MinimumVersion $MinimumVersion -Repository PSGallery -Scope $Scope -Force -SkipPublisherCheck -AllowClobber
     }
 } catch {
     Write-Host "[psst prereqs] Install failed: $($_.Exception.Message)" -ForegroundColor Red

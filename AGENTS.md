@@ -13,7 +13,7 @@ Bootstrap a fresh machine or pipeline:
 ```powershell
 git clone https://github.com/wwwizards/psst.git   # full clone + tags; a shallow clone skips the v0.5.0 parity test
 cd psst; git checkout dev
-pwsh -NoProfile -File tools/Install-PsstPrereqs.ps1   # Pester >= 5.7.0, required before Import-Module psst
+pwsh -NoProfile -File tools/Install-PsstPrereqs.ps1   # Pester >= 5.7.0 (Import-Module psst also runs it if Pester is missing)
 pwsh -NoProfile -File tools/Test-Psst.ps1             # baseline: expect the last TESTING.md result
 ```
 Windows PowerShell 5.1 is not supported; use `pwsh` 7+. If `pwsh` is not on PATH, use its full path (`C:\Program Files\PowerShell\7\pwsh.exe`).

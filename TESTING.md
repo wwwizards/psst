@@ -6,6 +6,14 @@ Full regression: `psst -Record -Note '<what changed / expected result>'`
 
 <!-- psst:runs -->
 
+## 2026-12-04T12:17:56-05:00 · PASS · 100% (42/42)
+- cmd: `psst -Output 'Minimal' -Record` · root: `psst` · mode: ON
+- psst 0.6.3 · Pester 6.2.0 · pwsh 7.4.22
+- note: v0.6.3: direct Import-Module psst self-bootstraps Pester on a cold host (RequiredModules removed) + 3 cold-import tests; expect all green
+  > Tests Passed: 42, Failed: 0, Skipped: 0, NotRun: 0
+  > Duration: 54.16s
+  > TEST SUMMARY: 100%
+
 ## 2026-12-04T12:10:54-05:00 · PASS · 100% (39/39)
 - cmd: `psst -Output 'Minimal' -Record` · root: `psst` · mode: ON
 - psst 0.6.3 · Pester 6.2.0 · pwsh 7.4.22

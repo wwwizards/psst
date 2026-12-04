@@ -25,14 +25,14 @@ psst is the one command every repo uses to run PowerShell tests: discover `*.Tes
 | 0.6.0 | #1 #2 #3 #4 #5 #8 | `-Record` to TESTING.md, exit codes incl. failed blocks, opt-in network context, `PSST_MODE`, side-by-side installer, self-tests, AGENTS.md. |
 | 0.6.1 | #10 | Folder argument becomes `-RootPath`; NO TESTS RAN fails (CR-001); Root / Not run / ISO time in summary. |
 | 0.6.2 | #11 | `PSST_COMPAT=0.5` reproduces the v0.5.0 output contract; golden parity test against tag `v0.5.0`. |
-| 0.6.3 | #14 | PS-01 cold start: `tools/Install-PsstPrereqs.ps1`; `.HANDOFF/`; AGENTS.md cold-start section. |
+| 0.6.3 | #14 | PS-01/PS-02 cold start: `tools/Install-PsstPrereqs.ps1`; `RequiredModules` removed so a direct `Import-Module psst` bootstraps Pester; `.HANDOFF/`; AGENTS.md cold-start section. |
 
 ## Backlog
 
 | ID | Target | Source | Item | Acceptance |
 |---|---|---|---|---|
 | PS-01 | 0.6.3 (done) | CR-004 part 1, #14 | Explicit Pester bootstrap before import. | Prereq script exits 0/1/2; installer and self-test call it; integration tests. |
-| PS-02 | 0.6.4 | CR-004 part 2 | Remove the import-time `Install-Module -Force -SkipPublisherCheck` block from `psst.psm1` (unreachable when `RequiredModules` is unmet, risky when reached). | Module import never installs anything. |
+| PS-02 | 0.6.3 (done) | CR-004 part 2, #14 | Direct `Import-Module psst` must work on a cold host: drop `RequiredModules`; the import calls the same prereq script (PSGallery only) instead of its own `Install-Module -Force` block, then loads Pester ≥ 5.7.0 explicitly. `PSST_NO_AUTOINSTALL=1` turns install-on-import off. | Cold-import tests: clear error with opt-out, prereq script called when missing, older loaded Pester replaced. |
 | PS-03 | 0.6.4 | CR-003 | Stop setting Process execution policy to Bypass on every run; leave it to the caller. | No policy change after a run; compat output unchanged. |
 | PS-04 | 0.6.4 | CR-010 | Route early exits (no files, no match, bad root) through `Complete-PsstRun` so `-Record` and `-PassThru` still work and `$LASTEXITCODE` is set. Compat mode keeps v0.5.0 behaviour. | Red runs recorded; integration test per early exit. |
 | PS-05 | 0.6.4 | CR-011 | A path-like argument that doesn't exist is an error, not a silent name pattern (non-compat only). | Error + exit 1; tests with relative, spaced and missing paths. |
@@ -57,7 +57,7 @@ Source: GPT-6.2 static review of v0.6.1 (no tests executed). Drop file: `.temp/2
 | CR-001 zero tests | High | Fixed in 0.6.1 (#10). Pass % counts selected tests, skips included. |
 | CR-002 selection completeness | High | PS-09; needs owner decision (PB-02). |
 | CR-003 execution policy | Medium | PS-03. |
-| CR-004 dependency bootstrap | Medium | Confirmed as a cold-start blocker by test. PS-01 (done), PS-02. |
+| CR-004 dependency bootstrap | Medium | Confirmed as a cold-start blocker by test. PS-01 and PS-02 done in 0.6.3: one explicit bootstrap script, also used by import. Deviation: import still installs when Pester is missing (pull-and-go pipelines need it); opt out with `PSST_NO_AUTOINSTALL=1` (PDD-05). |
 | CR-005 telemetry boundary | Medium | PS-12. |
 | CR-006 concurrent recording | Medium | PS-06. |
 | CR-007 evidence failure | Medium | PS-06. |
