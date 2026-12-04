@@ -4,16 +4,19 @@
 #  PURPOSE: Smart Pester test runner with fuzzy pattern matching
 # ABSTRACT: Discovers *.Tests.ps1 files and provides fuzzy matching for easy
 #           test execution. Checks for Pester dependency and installs if needed.
+#           Optionally prepends each run summary to TESTING.md (-Record).
 # REQUIRES: Pester >= 5.7.0 (auto-installs if missing)
 #  CREATED: 2025-11-04 BY: Joe Negron <Joe@LogicWizards.NYC>
+#  UPDATED: 2026-12-04 v0.6.0 -Record, exit-code propagation, opt-in telemetry
 # COMPANY: Logic Wizards <LogicWizards.NYC>
-#  VERSION: 0.5.0
+#  VERSION: 0.6.0
 #  LICENSE: MIT 
 #  USAGE: 
 #     Import-Module psst
 #     psst foundation                        # Run foundation tests
 #     psst 01 03 smoke                       # Run multiple test groups
 #     psst -Output Minimal                   # Run all with minimal output
+#     psst -Record -Note 'what changed'      # Full regression + TESTING.md entry
 #------------------------------------------------------------------------------
 
 # Check for Pester dependency and install if missing
@@ -28,6 +31,306 @@ if (-not (Get-Module -ListAvailable -Name Pester | Where-Object { $_.Version -ge
     }
 }
 
+$script:PsstVersion = try {
+    (Import-PowerShellDataFile (Join-Path $PSScriptRoot 'psst.psd1')).ModuleVersion
+} catch { '0.0.0' }
+
+$script:RecordMarker = '<!-- psst:runs -->'
+
+#region private helpers
+
+function Get-PsstMode {
+    # PSST_MODE is the documented name; PSST is the legacy (v0.5.0) name.
+    $value = if ($env:PSST_MODE) { $env:PSST_MODE } else { $env:PSST }
+    if ($value -and $value.ToUpper() -eq 'OFF') { 'OFF' } else { 'ON' }
+}
+
+function Test-PsstEnvOn {
+    param([string]$Name)
+    $value = [Environment]::GetEnvironmentVariable($Name)
+    [bool]($value -and $value.ToUpper() -in @('ON', '1', 'TRUE', 'YES'))
+}
+
+function Get-PsstFailedTests {
+    param($Result)
+    $lines = @()
+    $failed = @()
+    try { if ($null -ne $Result.Failed) { $failed = @($Result.Failed) } } catch {}
+    if (-not $failed -and $null -ne $Result.Tests) {
+        try { $failed = @($Result.Tests | Where-Object { $_.Result -eq 'Failed' }) } catch {}
+    }
+    foreach ($t in $failed) {
+        $file = $null
+        try { if ($t.ScriptBlock.File) { $file = Split-Path $t.ScriptBlock.File -Leaf } } catch {}
+        $name = if ($t.ExpandedPath) { $t.ExpandedPath } elseif ($t.Path) { ($t.Path -join ' > ') } else { $t.Name }
+        $lines += if ($file) { "[$file] $name" } else { "$name" }
+    }
+    # Blocks/containers that fail (e.g. BeforeAll throws, file won't parse) have no failed tests
+    foreach ($b in @($Result.FailedBlocks)) {
+        if (-not $b) { continue }
+        $file = $null
+        try { if ($b.ScriptBlock.File) { $file = Split-Path $b.ScriptBlock.File -Leaf } } catch {}
+        $lines += "[$file] (block) $($b.ExpandedPath)"
+    }
+    foreach ($c in @($Result.FailedContainers)) {
+        if (-not $c) { continue }
+        $item = try { Split-Path ([string]$c.Item) -Leaf } catch { [string]$c.Item }
+        $lines += "[$item] (container failed to run)"
+    }
+    , $lines
+}
+
+function Format-PsstCommand {
+    # Rebuilt from bound parameters so the record is the same whether psst was
+    # typed, splatted from a script, or wrapped in exit (...)
+    param([string[]]$Patterns, [hashtable]$Bound)
+    $tokens = @('psst')
+    if ($Patterns -and -not ($Patterns.Count -eq 1 -and $Patterns[0] -eq 'ALL')) { $tokens += $Patterns }
+    foreach ($key in @($Bound.Keys | Sort-Object)) {
+        if ($key -in @('Patterns', 'RootPath', 'Note')) { continue }
+        $value = $Bound[$key]
+        if ($value -is [System.Management.Automation.SwitchParameter]) {
+            if ($value.IsPresent) { $tokens += "-$key" }
+        } else {
+            $tokens += "-$key '$value'"
+        }
+    }
+    $tokens -join ' '
+}
+
+function New-PsstSummary {
+    param(
+        $Result,
+        [string]$Command,
+        [string]$Mode,
+        [string]$RootPath
+    )
+    $total   = [int]$Result.TotalCount
+    $passed  = [int]$Result.PassedCount
+    $failed  = [int]$Result.FailedCount
+    $skipped = [int]$Result.SkippedCount
+    $notRun  = try { [int]$Result.NotRunCount } catch { 0 }
+    $failedBlocks = try { [int]$Result.FailedBlocksCount + [int]$Result.FailedContainersCount } catch { 0 }
+    $successRate = if ($total -gt 0) { [math]::Round(($passed / $total) * 100, 1) } else { 0 }
+    $isFailure = ($failed -gt 0) -or ($failedBlocks -gt 0) -or ($Result.Result -eq 'Failed')
+    $pester = Get-Module Pester | Sort-Object Version -Descending | Select-Object -First 1
+
+    [pscustomobject]@{
+        Timestamp     = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')
+        PsstVersion   = $script:PsstVersion
+        PesterVersion = if ($pester) { $pester.Version.ToString() } else { '' }
+        PwshVersion   = $PSVersionTable.PSVersion.ToString()
+        Mode          = $Mode
+        Command       = $Command
+        Root          = Split-Path $RootPath -Leaf
+        Total         = $total
+        Passed        = $passed
+        Failed        = $failed
+        Skipped       = $skipped
+        NotRun        = $notRun
+        FailedBlocks  = $failedBlocks
+        Duration      = $Result.Duration
+        SuccessRate   = $successRate
+        FailedTests   = Get-PsstFailedTests -Result $Result
+        ExitCode      = if ($isFailure) { 1 } else { 0 }
+    }
+}
+
+function Write-PsstSummary {
+    param($Summary, $Context)
+    $rate = $Summary.SuccessRate
+    $color = if ($Summary.ExitCode -ne 0 -and $rate -eq 100) { 'Red' }
+             elseif ($rate -eq 100) { 'Green' }
+             elseif ($rate -ge 80) { 'Yellow' }
+             elseif ($rate -ge 50) { 'DarkYellow' }
+             else { 'Red' }
+    $title = if ($Summary.Mode -eq 'OFF') { 'PESTER SUMMARY (psst mode: OFF)' } else { "TEST SUMMARY: {0}%" -f $rate }
+
+    Write-Host ""
+    Write-Host ("="*80) -ForegroundColor Cyan
+    Write-Host $title -ForegroundColor $color
+    Write-Host ("="*80) -ForegroundColor Cyan
+    Write-Host ("Command:       {0}" -f $Summary.Command) -ForegroundColor Gray
+    Write-Host ("Total Tests:   {0}" -f $Summary.Total) -ForegroundColor White
+    Write-Host ("Passed:        {0}" -f $Summary.Passed) -ForegroundColor Green
+    Write-Host ("Failed:        {0}" -f $Summary.Failed) -ForegroundColor $(if ($Summary.Failed -gt 0) { 'Red' } else { 'Gray' })
+    Write-Host ("Skipped:       {0}" -f $Summary.Skipped) -ForegroundColor Yellow
+    if ($Summary.FailedBlocks -gt 0) {
+        Write-Host ("Failed blocks: {0}" -f $Summary.FailedBlocks) -ForegroundColor Red
+    }
+    Write-Host ("Duration:      {0}" -f $Summary.Duration) -ForegroundColor White
+
+    if ($Summary.FailedTests.Count -gt 0) {
+        Write-Host ""; Write-Host "Failed tests:" -ForegroundColor Red
+        $maxList = 15
+        $Summary.FailedTests | Select-Object -First $maxList | ForEach-Object {
+            Write-Host " - $_" -ForegroundColor DarkRed
+        }
+        $remaining = $Summary.FailedTests.Count - $maxList
+        if ($remaining -gt 0) {
+            Write-Host ("   ... (+{0} more)" -f $remaining) -ForegroundColor DarkRed
+        }
+    }
+    Write-Host ("="*80) -ForegroundColor Cyan
+    Write-Host "  - cmd: $($Summary.Command)" -ForegroundColor Gray
+    Write-Host "  - now: $((Get-Date).ToString('dd/MM/yyyy HH:mm:ss'))" -ForegroundColor Gray
+    if ($Context -and $Context.hostIP) {
+        Write-Host "  - ip:  $($Context.hostIP)" -ForegroundColor DarkCyan
+        if ($Context.vpnDetected) { Write-Host "  - vpn: detected" -ForegroundColor Magenta }
+        if ($Context.natDetected) { Write-Host "  - nat: yes" -ForegroundColor DarkYellow }
+    }
+}
+
+function ConvertTo-PsstRecord {
+    param($Summary, [string]$Note)
+    $seconds = try { '{0:N2}s' -f $Summary.Duration.TotalSeconds } catch { [string]$Summary.Duration }
+    $status = if ($Summary.ExitCode -eq 0) { 'PASS' } else { 'FAIL' }
+    $lines = @(
+        "## $($Summary.Timestamp) · $status · $($Summary.SuccessRate)% ($($Summary.Passed)/$($Summary.Total))"
+        "- cmd: ``$($Summary.Command)`` · root: ``$($Summary.Root)`` · mode: $($Summary.Mode)"
+        "- psst $($Summary.PsstVersion) · Pester $($Summary.PesterVersion) · pwsh $($Summary.PwshVersion)"
+    )
+    if ($Note) { $lines += "- note: $Note" }
+    $lines += "  > Tests Passed: $($Summary.Passed), Failed: $($Summary.Failed), Skipped: $($Summary.Skipped), NotRun: $($Summary.NotRun)"
+    if ($Summary.FailedBlocks -gt 0) { $lines += "  > Failed blocks/containers: $($Summary.FailedBlocks)" }
+    $lines += "  > Duration: $seconds"
+    $lines += "  > TEST SUMMARY: $($Summary.SuccessRate)%"
+    if ($Summary.FailedTests.Count -gt 0) {
+        $lines += "- failed:"
+        $lines += $Summary.FailedTests | ForEach-Object { "  - $_" }
+    }
+    ($lines -join "`n") + "`n"
+}
+
+function Add-PsstRecord {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Entry
+    )
+    $marker = $script:RecordMarker
+    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+
+    if (Test-Path -LiteralPath $Path) {
+        $text = [IO.File]::ReadAllText($Path)
+    } else {
+        $dir = Split-Path $Path -Parent
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        $text = @(
+            '# TESTING'
+            ''
+            'Test-run log recorded by [psst](https://github.com/wwwizards/psst) `-Record`. Newest run first.'
+            ''
+            'Full regression: `psst -Record -Note ''<what changed / expected result>''`'
+            ''
+            $marker
+            ''
+        ) -join "`n"
+    }
+    $nl = if ($text -match "`r`n") { "`r`n" } else { "`n" }
+    $Entry = ($Entry -replace "`r?`n", $nl)
+
+    $idx = $text.IndexOf($marker)
+    if ($idx -lt 0) {
+        # Existing file without a marker: keep its H1 title on top, start the log right below it
+        $h1 = [regex]::Match($text, '^# [^\r\n]*', 'Multiline')
+        $at = if ($h1.Success) { $h1.Index + $h1.Length } else { 0 }
+        $insert = if ($at -gt 0) { "$nl$nl$marker$nl" } else { "$marker$nl" }
+        $text = $text.Insert($at, $insert)
+        $idx = $text.IndexOf($marker)
+    }
+    $after = $idx + $marker.Length
+    $text = $text.Insert($after, "$nl$nl$($Entry.TrimEnd())$nl")
+    $text = [regex]::Replace($text, "($([regex]::Escape($nl))){3,}", "$nl$nl")
+    [IO.File]::WriteAllText($Path, $text, $utf8NoBom)
+}
+
+function Get-PsstNetworkContext {
+    $ctx = @{ hostIP = $null; vpnDetected = $false; natDetected = $false }
+    try {
+        if (Get-Command Get-NetworkContext -ErrorAction SilentlyContinue) {
+            $netCtx = Get-NetworkContext -ErrorAction SilentlyContinue
+            if ($netCtx) {
+                $ctx.hostIP = $netCtx.PublicIp
+                $ctx.vpnDetected = $netCtx.IsVpnDetected
+                $ctx.natDetected = $netCtx.IsLikelyNATed
+            }
+        } else {
+            $ip = (Invoke-RestMethod -Uri 'https://icanhazip.com' -TimeoutSec 2 -ErrorAction SilentlyContinue).Trim()
+            if ($ip -match '^\d{1,3}(\.\d{1,3}){3}$') { $ctx.hostIP = $ip }
+        }
+    } catch {
+        # Network context is optional
+    }
+    $ctx
+}
+
+function Complete-PsstRun {
+    param(
+        $Result,
+        [string]$Command,
+        [string]$Mode,
+        [string]$RootPath,
+        [string[]]$Phases,
+        [switch]$Quiet,
+        [switch]$PassThru,
+        [switch]$NetworkContext,
+        [switch]$Record,
+        [string]$RecordPath,
+        [string]$Note
+    )
+    $summary = New-PsstSummary -Result $Result -Command $Command -Mode $Mode -RootPath $RootPath
+
+    $context = $null
+    if ($Mode -eq 'ON' -and $NetworkContext) { $context = Get-PsstNetworkContext }
+
+    if (-not $Quiet) { Write-PsstSummary -Summary $summary -Context $context }
+
+    if ($Record) {
+        $target = if ([IO.Path]::IsPathRooted($RecordPath)) { $RecordPath } else { Join-Path $RootPath $RecordPath }
+        try {
+            Add-PsstRecord -Path $target -Entry (ConvertTo-PsstRecord -Summary $summary -Note $Note)
+            Write-Host "  - recorded: $target" -ForegroundColor DarkGreen
+        } catch {
+            Write-Warning "[psst] Could not record to ${target}: $_"
+        }
+    }
+
+    if ($Mode -eq 'ON') {
+        try {
+            if (Get-Command Write-TelemetryEvent -ErrorAction SilentlyContinue) {
+                $metadata = @{
+                    script      = $Command
+                    total       = $summary.Total
+                    passed      = $summary.Passed
+                    failed      = $summary.Failed
+                    skipped     = $summary.Skipped
+                    duration    = $Result.Duration.TotalSeconds
+                    hostIP      = if ($context) { $context.hostIP } else { $null }
+                    vpnDetected = if ($context) { $context.vpnDetected } else { $false }
+                    natDetected = if ($context) { $context.natDetected } else { $false }
+                }
+                $tenant  = if ($env:PSST_TENANT) { $env:PSST_TENANT } else { 'local' }
+                $project = if ($env:PSST_PROJECT) { $env:PSST_PROJECT } else { $summary.Root }
+                $phase   = if ($Phases -and $Phases.Count -gt 0) { ($Phases -join ',').ToLower() } else { 'all' }
+                $outcome = if ($summary.ExitCode -eq 0) { 'Success' } else { 'Failed' }
+                Write-TelemetryEvent -EventType 'Test' -Tenant $tenant -Project $project -Source 'Test' -Phase $phase `
+                    -Result $outcome -Message "psst test run: $($summary.Passed)/$($summary.Total) passed" -Metadata $metadata
+                Write-Verbose "[psst] telemetry event written (tenant=$tenant project=$project phase=$phase)"
+            } else {
+                Write-Verbose "[psst] Write-TelemetryEvent not available; telemetry skipped"
+            }
+        } catch {
+            Write-Verbose "[psst] telemetry error: $_"
+        }
+    }
+
+    $global:LASTEXITCODE = $summary.ExitCode
+    if ($PassThru) { return $Result }
+    return $summary.ExitCode
+}
+
+#endregion
+
 function psst {
     <#
     .SYNOPSIS
@@ -38,6 +341,10 @@ function psst {
     fuzzy patterns OR Pester tags. Supports category-based test execution for
     organizing tests by type (smoke, integration, unit, sanity, etc.).
 
+    Returns 0 (pass) or 1 (fail) and sets $LASTEXITCODE to the same value.
+    A run fails when any test, block (e.g. BeforeAll) or test file fails.
+    For CI/hooks:  pwsh -NoProfile -Command "Import-Module psst; exit (psst -Quiet)"
+
     .PARAMETER RootPath
     Root directory to search for test files. Defaults to current directory.
 
@@ -47,7 +354,7 @@ function psst {
     Patterns can match:
     - Folder names (e.g., '01', 'hostpool')
     - Test file names (e.g., 'foundation', 'smoke')
-    - Categories mapped to tags: 'smoke', 'integration', 'unit', 'sanity', 'cost', 'phase07', 'phase08'
+    - Categories mapped to tags: 'smoke', 'integration', 'unit', 'sanity', 'cost', 'azure'
     
     When a category is specified, psst filters by Pester tags. If no files match by name,
     psst falls back to tag-only filtering across all discovered test files.
@@ -63,6 +370,20 @@ function psst {
 
     .PARAMETER Quiet
     Suppress custom summary output (only show Pester's built-in summary)
+
+    .PARAMETER Record
+    Prepend this run's summary to TESTING.md (see -RecordPath), newest entry first,
+    directly below the '<!-- psst:runs -->' marker. Creates the file if missing.
+
+    .PARAMETER RecordPath
+    File to record into. Relative paths resolve against -RootPath. Default: TESTING.md
+
+    .PARAMETER Note
+    Free text added to the recorded entry (what changed / expected result).
+
+    .PARAMETER NetworkContext
+    Opt in to network context (public IP, VPN, NAT) in the summary footer and telemetry.
+    Also enabled by $env:PSST_NETCTX='ON'. Off by default: psst makes no outbound calls.
 
     .EXAMPLE
     psst foundation
@@ -83,6 +404,10 @@ function psst {
     .EXAMPLE
     $result = psst ALL -PassThru
     # Get full Pester result object for programmatic analysis
+
+    .EXAMPLE
+    psst -Record -Note 'v1.2 fixed the cache key; expect all green'
+    # Full regression, then prepend the summary to TESTING.md (pre-commit gate)
     
     .NOTES
     Category → Tag Mapping (Generic):
@@ -100,6 +425,11 @@ function psst {
     2. Pester tags in Describe blocks: Describe "My Tests" -Tag 'Phase07','CustomTag' { ... }
     3. Hybrid: psst smoke matches files with 'smoke' in name OR tests tagged 'Smoke'
     
+    Environment:
+    - PSST_MODE=OFF   pure Pester passthrough (legacy name: PSST)
+    - PSST_NETCTX=ON  network context (same as -NetworkContext)
+    - PSST_TENANT / PSST_PROJECT  telemetry labels (defaults: 'local' / RootPath leaf)
+    
     This keeps psst generic while allowing project-specific organization.
     #>
     [CmdletBinding()]
@@ -116,7 +446,15 @@ function psst {
         
         [string]$ExcludePattern = '*\archive\*',
         
-        [switch]$Quiet
+        [switch]$Quiet,
+
+        [switch]$Record,
+
+        [string]$RecordPath = 'TESTING.md',
+
+        [string]$Note,
+
+        [switch]$NetworkContext
     )
 
     $ErrorActionPreference = 'Stop'
@@ -127,9 +465,21 @@ function psst {
         Write-Warning "[psst] Could not set execution policy: $_"
     }
     $RootPath = (Resolve-Path $RootPath).Path
+    $useNetworkContext = $NetworkContext -or (Test-PsstEnvOn 'PSST_NETCTX')
 
-    # Check psst mode via environment variable PSST (ON by default, OFF for pure Pester passthrough)
-    $psstMode = if ($env:PSST -eq 'OFF') { 'OFF' } else { 'ON' }
+    $invokedCommand = Format-PsstCommand -Patterns $Patterns -Bound $PSBoundParameters
+    $completeArgs = @{
+        Command        = $invokedCommand
+        RootPath       = $RootPath
+        Quiet          = $Quiet
+        PassThru       = $PassThru
+        NetworkContext = $useNetworkContext
+        Record         = $Record
+        RecordPath     = $RecordPath
+        Note           = $Note
+    }
+
+    $psstMode = Get-PsstMode
     
     if ($psstMode -eq 'OFF') {
         Write-Host "⚙️  TESTER = psst: " -NoNewline -ForegroundColor Yellow
@@ -143,12 +493,13 @@ function psst {
 
     # Discover all test files
     Write-Verbose "Scanning for test files in $RootPath..."
-    $allTests = Get-ChildItem -Path $RootPath -Recurse -Filter "*.Tests.ps1" -File |
+    $allTests = @(Get-ChildItem -Path $RootPath -Recurse -Filter "*.Tests.ps1" -File |
         Where-Object { $_.FullName -notlike $ExcludePattern } |
-        Select-Object FullName, Name, @{N='Folder';E={Split-Path (Split-Path $_.FullName -Parent) -Leaf}}
+        Select-Object FullName, Name, @{N='Folder';E={Split-Path (Split-Path $_.FullName -Parent) -Leaf}})
 
     if ($allTests.Count -eq 0) {
         Write-Warning "No test files found matching pattern '*.Tests.ps1' in $RootPath"
+        $global:LASTEXITCODE = 1
         return 1
     }
 
@@ -171,29 +522,10 @@ function psst {
         
         try {
             $result = Invoke-Pester -Configuration $pesterConfig
-            
-            if (-not $Quiet) {
-                $successRate = if ($result.TotalCount -gt 0) {
-                    [math]::Round(($result.PassedCount / $result.TotalCount) * 100, 1)
-                } else { 0 }
-                Write-Host "`n$("="*80)" -ForegroundColor Cyan
-                Write-Host "PESTER SUMMARY (psst mode: OFF)" -ForegroundColor Yellow
-                Write-Host "$("="*80)" -ForegroundColor Cyan
-                Write-Host "Total Tests:   $($result.TotalCount)" -ForegroundColor White
-                Write-Host "Passed:        $($result.PassedCount)" -ForegroundColor Green
-                Write-Host "Failed:        $($result.FailedCount)" -ForegroundColor $(if ($result.FailedCount -gt 0) { 'Red' } else { 'Gray' })
-                Write-Host "Skipped:       $($result.SkippedCount)" -ForegroundColor Yellow
-                Write-Host "Duration:      $($result.Duration)" -ForegroundColor White
-                Write-Host "$("="*80)" -ForegroundColor Cyan
-            }
-            
-            if ($PassThru) {
-                return $result
-            }
-            return ($result.FailedCount -gt 0 ? 1 : 0)
-            
+            return Complete-PsstRun -Result $result -Mode 'OFF' @completeArgs
         } catch {
-            Write-Error "Test execution failed: $_"
+            Write-Error "Test execution failed: $_" -ErrorAction Continue
+            $global:LASTEXITCODE = 1
             return 1
         }
     }
@@ -229,7 +561,7 @@ function psst {
             $requestedTags += $categoryTagMap[$k]
         }
     }
-    $requestedTags = $requestedTags | Select-Object -Unique
+    $requestedTags = @($requestedTags | Select-Object -Unique)
 
     # Build known standard tags list for ExcludeTag when using 'other'
     $knownTags = @()
@@ -242,7 +574,7 @@ function psst {
         $selectedTests = $allTests
         Write-Host "🧪 Running ALL tests ($($selectedTests.Count) files)..." -ForegroundColor Cyan
     } else {
-        $selectedTests = $allTests | Where-Object {
+        $selectedTests = @($allTests | Where-Object {
             $test = $_
             $matched = $false
             foreach ($pattern in $Patterns) {
@@ -252,7 +584,7 @@ function psst {
                 }
             }
             $matched
-        }
+        })
         
         if ($selectedTests.Count -eq 0) {
             if ($requestedTags.Count -gt 0) {
@@ -265,6 +597,7 @@ function psst {
                 $allTests | Sort-Object Folder, Name | ForEach-Object {
                     Write-Host "  [$($_.Folder)] $($_.Name)" -ForegroundColor Gray
                 }
+                $global:LASTEXITCODE = 1
                 return 1
             }
         }
@@ -304,155 +637,14 @@ function psst {
         $pesterConfig['Filter'] = @{ Tag = $requestedTags }
     }
 
+    $phases = if ($isOtherRequested) { @('other') } else { $requestedTags }
+
     try {
         $result = Invoke-Pester -Configuration $pesterConfig
-
-        # Compute success metrics
-        $successRate = if ($result.TotalCount -gt 0) {
-            [math]::Round(($result.PassedCount / $result.TotalCount) * 100, 1)
-        } else { 0 }
-        $successColor = if ($successRate -eq 100) { 'Green' }
-                        elseif ($successRate -ge 80) { 'Yellow' }
-                        elseif ($successRate -ge 50) { 'DarkYellow' }
-                        else { 'Red' }
-
-        # Build context-aware command string
-        $invokedCommand = if ($MyInvocation.Line) {
-            $MyInvocation.Line.Trim()
-        } elseif ($Patterns -and $Patterns.Count -gt 0 -and $Patterns[0] -ne 'ALL') {
-            "psst $($Patterns -join ' ')"
-        } else {
-            'psst'
-        }
-
-        # Capture workstation telemetry (via Get-NetworkContext if available)
-        $thisContext = @{
-            hostIP = $null
-            vpnDetected = $false
-            natDetected = $false
-            scriptName = 'psst (PowerShell Script Tester)'
-            invocation = $invokedCommand
-            timestamp = (Get-Date -Format 'yyyy-MM-ddTHH:mm:ssZ')
-            testFiles = $selectedTests.Name -join ', '
-            rootPath = $RootPath
-        }
-
-        # Try to get network context (requires common-library.ps1 dot-sourced or function available)
-        try {
-            if (Get-Command Get-NetworkContext -ErrorAction SilentlyContinue) {
-                $netCtx = Get-NetworkContext -ErrorAction SilentlyContinue
-                if ($netCtx) {
-                    $thisContext.hostIP = $netCtx.PublicIp
-                    $thisContext.vpnDetected = $netCtx.IsVpnDetected
-                    $thisContext.natDetected = $netCtx.IsLikelyNATed
-                }
-            } else {
-                # Fallback: direct IP fetch
-                $ip = (Invoke-RestMethod -Uri 'https://icanhazip.com' -TimeoutSec 2 -ErrorAction SilentlyContinue).Trim()
-                if ($ip -match '^\d{1,3}(\.\d{1,3}){3}$') {
-                    $thisContext.hostIP = $ip
-                }
-            }
-        } catch {
-            # Silently fail; network context is optional
-        }
-
-        # Custom summary output (skip if -Quiet)
-        if (-not $Quiet) {
-            $now = Get-Date
-            Write-Host ""
-            Write-Host ("="*80) -ForegroundColor Cyan
-            Write-Host ("TEST SUMMARY: {0}%" -f $successRate) -ForegroundColor $successColor
-            Write-Host ("="*80) -ForegroundColor Cyan
-            Write-Host ("Command:       {0}" -f $invokedCommand) -ForegroundColor Gray
-            Write-Host ("Total Tests:   {0}" -f $result.TotalCount) -ForegroundColor White
-            Write-Host ("Passed:        {0}" -f $result.PassedCount) -ForegroundColor Green
-            Write-Host ("Failed:        {0}" -f $result.FailedCount) -ForegroundColor $(if ($result.FailedCount -gt 0) { 'Red' } else { 'Gray' })
-            Write-Host ("Skipped:       {0}" -f $result.SkippedCount) -ForegroundColor Yellow
-            Write-Host ("Duration:      {0}" -f $result.Duration) -ForegroundColor White
-            
-            # If there are failed tests, print a concise list for quick triage
-            if ($result.FailedCount -gt 0) {
-                Write-Host ""; Write-Host "Failed tests:" -ForegroundColor Red
-                $failedTests = @()
-                try {
-                    if ($null -ne $result.TestResult) {
-                        $failedTests = $result.TestResult | Where-Object { $_.Result -eq 'Failed' -or $_.Outcome -eq 'Failed' }
-                    }
-                } catch {}
-                if (-not $failedTests -and $null -ne $result.Tests) {
-                    try { $failedTests = $result.Tests | Where-Object { $_.Result -eq 'Failed' -or $_.Outcome -eq 'Failed' } } catch {}
-                }
-                $maxList = 15
-                $shown = 0
-                foreach ($ft in ($failedTests | Select-Object -First $maxList)) {
-                    $path = $null; $desc = $null; $ctx = $null; $name = $null
-                    try { $path = if ($ft.Path) { Split-Path $ft.Path -Leaf } } catch {}
-                    try { $desc = $ft.Describe } catch {}
-                    try { $ctx  = $ft.Context } catch {}
-                    try { $name = if ($ft.Name) { $ft.Name } elseif ($ft.Test) { $ft.Test } else { $null } } catch {}
-                    $parts = @()
-                    if ($path) { $parts += "[$path]" }
-                    if ($desc) { $parts += $desc }
-                    if ($ctx)  { $parts += $ctx }
-                    if ($name) { $parts += $name }
-                    $line = ' - ' + ($parts -join ' | ')
-                    Write-Host $line -ForegroundColor DarkRed
-                    $shown++
-                }
-                $remaining = ($failedTests.Count - $shown)
-                if ($remaining -gt 0) {
-                    Write-Host ("   ... (+{0} more)" -f $remaining) -ForegroundColor DarkRed
-                }
-            }
-            Write-Host ("="*80) -ForegroundColor Cyan
-            Write-Host "  - cmd: $invokedCommand" -ForegroundColor Gray
-            Write-Host "  - now: $($now.ToString('dd/MM/yyyy HH:mm:ss'))" -ForegroundColor Gray
-            if ($thisContext.hostIP) {
-                Write-Host "  - ip:  $($thisContext.hostIP)" -ForegroundColor DarkCyan
-                if ($thisContext.vpnDetected) {
-                    Write-Host "  - vpn: detected" -ForegroundColor Magenta
-                }
-                if ($thisContext.natDetected) {
-                    Write-Host "  - nat: yes" -ForegroundColor DarkYellow
-                }
-            }
-        }
-
-        # Write telemetry event (if psstel available)
-        try {
-            if (Get-Command Write-TelemetryEvent -ErrorAction SilentlyContinue) {
-                $telemetryMetadata = @{
-                    script = $invokedCommand
-                    total = $result.TotalCount
-                    passed = $result.PassedCount
-                    failed = $result.FailedCount
-                    skipped = $result.SkippedCount
-                    duration = $result.Duration.TotalSeconds
-                    hostIP = $thisContext.hostIP
-                    vpnDetected = $thisContext.vpnDetected
-                    natDetected = $thisContext.natDetected
-                }
-                $telemetryResult = if ($result.FailedCount -eq 0) { 'Success' } else { 'Failed' }
-                $telemetryMessage = "psst test run: $($result.PassedCount)/$($result.TotalCount) passed"
-                Write-TelemetryEvent -EventType 'Test' -Tenant 'Phoenix-CPAs' -Project 'VDI-Manager' -Source 'Test' -Phase 'smoke' -Result $telemetryResult -Message $telemetryMessage -Metadata $telemetryMetadata
-                Write-Host "[TELEMETRY DEBUG] Write-TelemetryEvent completed" -ForegroundColor Magenta
-            } else {
-                Write-Host "[TELEMETRY DEBUG] Write-TelemetryEvent command not found" -ForegroundColor Yellow
-            }
-        } catch {
-            Write-Host "[TELEMETRY ERROR] $_" -ForegroundColor Red
-        }
-
-        if ($PassThru) {
-            return $result
-        }
-
-        # Return exit code
-        return ($result.FailedCount -gt 0 ? 1 : 0)
-
+        return Complete-PsstRun -Result $result -Mode 'ON' -Phases $phases @completeArgs
     } catch {
-        Write-Error "Test execution failed: $_"
+        Write-Error "Test execution failed: $_" -ErrorAction Continue
+        $global:LASTEXITCODE = 1
         return 1
     }
 }

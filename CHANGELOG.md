@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.6.0] - 2026-12-04
+
+### Added
+- **`-Record` / `-RecordPath` / `-Note`**: prepend the run summary to `TESTING.md`, newest first, under a `<!-- psst:runs -->` marker; creates the file if missing, writes UTF-8 without BOM ([#1](https://github.com/wwwizards/psst/issues/1))
+- **`-NetworkContext`** switch and `PSST_NETCTX`, `PSST_TENANT`, `PSST_PROJECT` env vars ([#3](https://github.com/wwwizards/psst/issues/3))
+- Self-tests `tests/psst.unit.Tests.ps1` and `tests/psst.integration.Tests.ps1`, `tools/Test-Psst.ps1`, `TESTING.md`, `AGENTS.md` ([#2](https://github.com/wwwizards/psst/issues/2))
+- `Install-psst.ps1 -DestinationRoot` and `-NoImport`
+
+### Changed
+- Network context (public IP lookup) is **opt-in**; by default psst makes no outbound calls ([#3](https://github.com/wwwizards/psst/issues/3))
+- Telemetry labels come from env vars (defaults `local` / RootPath leaf) instead of hard-coded values; debug lines moved to `-Verbose` ([#3](https://github.com/wwwizards/psst/issues/3))
+- The summary `Command:` is rebuilt from bound parameters, so splatted or `exit (psst ...)` calls record the psst command itself
+- Summary, record, telemetry and exit-code handling are shared by ON and OFF modes
+- `Install-psst.ps1` reads the version from `psst.psd1`, installs side by side per version, resolves the redirected Documents folder, and re-imports after install ([#5](https://github.com/wwwizards/psst/issues/5))
+
+### Fixed
+- Exit code is also set in `$LASTEXITCODE`; failing blocks (e.g. `BeforeAll`) and test files that fail to run now fail the run ([#8](https://github.com/wwwizards/psst/issues/8))
+- The mode toggle honors the documented `PSST_MODE` (the legacy `PSST` still works) ([#4](https://github.com/wwwizards/psst/issues/4))
+- Installer no longer installs into a hard-coded `0.4.0` folder ([#5](https://github.com/wwwizards/psst/issues/5))
+- `ProjectUri`, README install path ([#4](https://github.com/wwwizards/psst/issues/4))
+
+---
+
 ## [0.5.0] - 2025-11-14
 
 ### Added

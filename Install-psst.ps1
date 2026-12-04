@@ -1,43 +1,52 @@
 #------------------------------------------------------------------------------
 # SCRIPT: Install-psst.ps1
 #------------------------------------------------------------------------------
-#  PURPOSE: Install psst module to user PowerShell modules directory
-# ABSTRACT: Copies psst module from SIDE-PROJECTS to global module path for
-#           cross-project use. Handles existing installations and verification.
+#  PURPOSE: Install psst module to the PowerShell modules directory
+# ABSTRACT: Copies psst into <Modules>\psst\<ModuleVersion> (version read from
+#           psst.psd1), side by side with other installed versions, then
+#           re-imports it into the current session so updates take effect.
 #  CREATED: 2025-11-04 BY: Joe Negron <Joe@LogicWizards.NYC>
+#  UPDATED: 2026-12-04 v0.6.0 manifest version, side-by-side, re-import (#5)
 # COMPANY: Logic Wizards <LogicWizards.NYC>
-#  VERSION: 0.4.0
+#  VERSION: 0.6.0
 #  LICENSE: MIT 
 #  USAGE: 
 #     .\Install-psst.ps1                     # Install to user modules
 #     .\Install-psst.ps1 -Scope AllUsers     # Install system-wide (requires admin)
-#     .\Install-psst.ps1 -Force              # Overwrite existing installation
+#     .\Install-psst.ps1 -Force              # Overwrite the same version if present
+#     .\Install-psst.ps1 -DestinationRoot D:\Modules   # Custom modules root
+#  NOTES:
+#     Versions install side by side (e.g. 0.5.0 from main, 0.6.0 from dev).
+#     Import-Module psst loads the highest; pin with -RequiredVersion if needed.
+#     Other open sessions keep the old copy until: Import-Module psst -Force
 #------------------------------------------------------------------------------
 [CmdletBinding()]
 param(
     [ValidateSet('CurrentUser', 'AllUsers')]
     [string]$Scope = 'CurrentUser',
-    
-    [switch]$Force
+
+    [string]$DestinationRoot,
+
+    [switch]$Force,
+
+    [switch]$NoImport
 )
 
 $ErrorActionPreference = 'Stop'
-$ModuleVersion = '0.4.0'
 $ModuleName = 'psst'
+$SourcePath = $PSScriptRoot
+$ModuleVersion = (Import-PowerShellDataFile (Join-Path $SourcePath "$ModuleName.psd1")).ModuleVersion
 
-# Get source and destination paths
-$ScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-$SourcePath = $ScriptRoot
-
-# Determine destination based on scope
-if ($Scope -eq 'CurrentUser') {
-    $DestBase = "$env:USERPROFILE\Documents\PowerShell\Modules"
+if ($DestinationRoot) {
+    $DestBase = $DestinationRoot
+} elseif ($Scope -eq 'CurrentUser') {
+    # MyDocuments honors OneDrive / folder redirection
+    $DestBase = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PowerShell\Modules'
 } else {
     $DestBase = "$env:ProgramFiles\PowerShell\Modules"
-    # Check for admin rights
     $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     if (-not $isAdmin) {
-        Write-Error "Installing to AllUsers scope requires administrator privileges. Run PowerShell as Administrator or use -Scope CurrentUser."
+        Write-Error "Installing to AllUsers scope requires administrator privileges. Run PowerShell as Administrator or use -Scope CurrentUser." -ErrorAction Continue
         exit 1
     }
 }
@@ -48,23 +57,19 @@ Write-Host "Installing $ModuleName v$ModuleVersion..." -ForegroundColor Cyan
 Write-Host "  Source: $SourcePath" -ForegroundColor Gray
 Write-Host "  Destination: $DestPath" -ForegroundColor Gray
 
-# Check for existing installation
 if (Test-Path $DestPath) {
     if ($Force) {
-        Write-Warning "Removing existing installation..."
+        Write-Warning "Removing existing v$ModuleVersion installation..."
         Remove-Item $DestPath -Recurse -Force
     } else {
-        Write-Error "Module already installed at $DestPath. Use -Force to overwrite."
+        Write-Error "v$ModuleVersion is already installed at $DestPath. Use -Force to overwrite." -ErrorAction Continue
         exit 1
     }
 }
 
-# Create destination directory
 New-Item -ItemType Directory -Path $DestPath -Force | Out-Null
 
-# Copy module files
-$filesToCopy = @('psst.psm1', 'psst.psd1', 'README.md')
-foreach ($file in $filesToCopy) {
+foreach ($file in @('psst.psm1', 'psst.psd1', 'README.md', 'CHANGELOG.md')) {
     $src = Join-Path $SourcePath $file
     if (Test-Path $src) {
         Copy-Item $src -Destination $DestPath -Force
@@ -74,25 +79,38 @@ foreach ($file in $filesToCopy) {
     }
 }
 
-# Verify installation
+$others = Get-ChildItem (Join-Path $DestBase $ModuleName) -Directory -ErrorAction SilentlyContinue |
+    Where-Object Name -ne $ModuleVersion | Select-Object -ExpandProperty Name
+if ($others) {
+    Write-Host "  Side-by-side versions kept: $($others -join ', ')" -ForegroundColor Gray
+}
+
+if ($NoImport) {
+    Write-Host "`n✓ Installed v$ModuleVersion (not imported: -NoImport)" -ForegroundColor Green
+    exit 0
+}
+
+# Re-import so an update takes effect in this session
 try {
-    Import-Module $ModuleName -Force -ErrorAction Stop
-    $installedModule = Get-Module $ModuleName
-    
+    Remove-Module $ModuleName -Force -ErrorAction SilentlyContinue
+    $installedModule = Import-Module (Join-Path $DestPath "$ModuleName.psd1") -Force -Global -PassThru -ErrorAction Stop
+
     Write-Host "`n✓ Installation successful!" -ForegroundColor Green
     Write-Host "  Module: $($installedModule.Name)" -ForegroundColor White
     Write-Host "  Version: $($installedModule.Version)" -ForegroundColor White
     Write-Host "  Path: $($installedModule.ModuleBase)" -ForegroundColor White
-    
+
     Write-Host "`nYou can now use 'psst' from any directory!" -ForegroundColor Cyan
     Write-Host "  Example: psst smoke" -ForegroundColor Gray
-    Write-Host "  Example: psst 01 03" -ForegroundColor Gray
-    
-    Write-Host "`nTo auto-load on shell startup, add to your profile:" -ForegroundColor Yellow
-    Write-Host "  Import-Module psst" -ForegroundColor Gray
-    Write-Host "  Profile location: `$PROFILE" -ForegroundColor Gray
-    
+    Write-Host "  Example: psst -Record -Note 'what changed'" -ForegroundColor Gray
+
+    Write-Host "`nOther open sessions: run 'Import-Module psst -Force' to pick up v$ModuleVersion." -ForegroundColor Yellow
+    if ($others) {
+        Write-Host "Pin an older version with: Import-Module psst -RequiredVersion <version>" -ForegroundColor Yellow
+    }
+    Write-Host "To auto-load on shell startup, add 'Import-Module psst' to `$PROFILE" -ForegroundColor Yellow
+    exit 0
 } catch {
-    Write-Error "Installation verification failed: $_"
+    Write-Error "Installation verification failed: $_" -ErrorAction Continue
     exit 1
 }

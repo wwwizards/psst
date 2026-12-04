@@ -5,11 +5,17 @@
 ## Overview
 **psst** (PowerShell Script Tester) is a smart Pester test runner with fuzzy pattern matching and network context telemetry. No more typing full paths - just use keywords!
 
+**v0.6.0 enhancements:**
+- 📝 **`-Record`**: prepends each run's summary to `TESTING.md`, newest first (pre-commit gate)
+- 🚦 **Exit code**: sets `$LASTEXITCODE`; failing blocks/test files now fail the run
+- 🔒 **Opt-in network context**: no outbound calls unless `-NetworkContext` / `PSST_NETCTX=ON`
+- 📦 **Side-by-side install**: `Install-psst.ps1` installs per version and re-imports on update
+
 **v0.5.0 enhancements:**
 - 🌐 **Network context telemetry**: captures public IP, VPN detection, NAT status
 - 📊 **Enhanced summary**: displays operator IP, VPN/NAT in footer
 - 🔒 **Formal Pester dependency**: requires Pester >= 5.7.0 (auto-installs if missing)
-- 📝 **Invocation tracking**: captures full command line for audit/telemetry
+- 📝 **Invocation tracking**: captures the command for audit/telemetry
 
 Works globally once installed to your PowerShell modules path.
 
@@ -26,6 +32,7 @@ psst smoke                            # Run smoke tests (by tag or filename)
 psst integration                      # Run integration tests (by tag)
 psst 01 03                            # Run multiple test groups
 psst -Output Minimal                  # Run all with minimal output
+psst -Record -Note 'what changed'     # Full regression + prepend summary to TESTING.md
 ```
 
 ## Mandatory usage policy (2026-08-14)
@@ -34,24 +41,30 @@ psst -Output Minimal                  # Run all with minimal output
 
 **Full regression before/after every handoff is mandatory** — run bare `psst` (no filter) at the start and end of a session touching this repo, not just the targeted subset you were working on. A targeted `psst <pattern>` run during active development is fine; it is not a substitute for the full-regression gate at handoff boundaries.
 
-**Known gap:** `psst` does not yet evaluate code coverage (no `-CodeCoverage` passthrough) — see ROADMAP.md. A green `psst` run means the tests that exist passed, not that the code is fully covered.
+**Record the final run before every commit** — `psst -Record -Note '<what changed / expected result>'` prepends the summary to the top of `TESTING.md`. Red runs are recorded too; the log is the evidence, not a pass gate.
+
+**Known gap:** `psst` does not yet evaluate code coverage (no `-CodeCoverage` passthrough) — see ROADMAP.md and issue #7. A green `psst` run means the tests that exist passed, not that the code is fully covered.
 
 ## Installation
 
 ### Global Installation (Recommended)
-Install to your PowerShell user modules directory for global access:
+From a clone of this repo:
 
 ```powershell
-# Copy module to user modules path
-$modulePath = "$env:USERPROFILE\Documents\PowerShell\Modules\psst\0.5.0"
-New-Item -ItemType Directory -Path $modulePath -Force
-Copy-Item c:\Users\User\Documents\LogicWizards\SOLUTIONS\DevOps\SIDE-PROJECTS\tools\modules\psst\* -Destination $modulePath -Recurse -Force
-
-# Import and verify
-Import-Module psst -Force
-Get-Command psst
-psst -Version  # Verify 0.5.0
+.\Install-psst.ps1            # -> <MyDocuments>\PowerShell\Modules\psst\<version>
+.\Install-psst.ps1 -Force     # reinstall the same version
+(Get-Module psst).Version     # verify
 ```
+
+The version comes from `psst.psd1`. Versions install **side by side**, so a `dev` build (e.g. 0.6.0) can sit next to the released one:
+
+```powershell
+Import-Module psst                          # highest installed version
+Import-Module psst -RequiredVersion 0.5.0   # pin until the new version is merged
+Import-Module psst -Force                   # other open sessions: pick up an update
+```
+
+To test a branch without installing, import the working copy: `Import-Module .\psst.psd1 -Force`.
 
 ### Add to Profile (Auto-Load)
 Add to your `$PROFILE` to make `psst` available in every session:
@@ -67,11 +80,12 @@ Now you can just type `psst` from any directory!
 
 ✅ **Category-Based Selection** - Run tests by type: `smoke`, `integration`, `unit`, `sanity` (v0.5.0)
 ✅ **Fuzzy Pattern Matching** - Type `smoke` instead of full path  
-✅ **Network Context Telemetry** - Captures public IP, VPN, NAT for audit trail (v0.5.0)  
+✅ **TESTING.md Run Log** - `-Record` prepends each summary, newest first (v0.6.0)  
+✅ **Network Context Telemetry** - Opt-in public IP, VPN, NAT for audit trail (v0.5.0; opt-in since v0.6.0)  
 ✅ **Auto-Discovery** - Finds all `*.Tests.ps1` files automatically  
 ✅ **Colored Summary** - Beautiful bordered test tables  
 ✅ **Auto-Install Pester** - Checks and installs Pester if missing  
-✅ **CI/CD Friendly** - Proper exit codes and PassThru support  
+✅ **CI/CD Friendly** - Exit code returned and set in `$LASTEXITCODE`; PassThru support  
 ✅ **Multi-Pattern** - Run multiple test groups at once  
 ✅ **Exclude Filters** - Skip archive folders automatically  
 
@@ -97,16 +111,16 @@ psst
 ```
 
 ### CI/CD Integration
+`psst` returns `0`/`1` and sets `$LASTEXITCODE`. A run fails if any test, block (e.g. `BeforeAll`) or test file fails. Never put `exit` inside the module; exit from the caller:
+
 ```powershell
-# Exit with proper code for pipeline
-Import-Module psst
-$exitCode = psst -Output Minimal
-exit $exitCode
+# One-liner for hooks, Jenkins, scheduled tasks
+pwsh -NoProfile -Command "Import-Module psst; exit (psst -Quiet -Output Minimal)"
 
 # Get detailed results
 $result = psst -PassThru
 Write-Host "Passed: $($result.PassedCount)/$($result.TotalCount)"
-if ($result.FailedCount -gt 0) { exit 1 }
+if ($result.Result -eq 'Failed') { exit 1 }
 ```
 
 ### GitHub Actions
@@ -115,8 +129,27 @@ if ($result.FailedCount -gt 0) { exit 1 }
   shell: pwsh
   run: |
     Import-Module psst
-    $exitCode = psst
-    if ($exitCode -ne 0) { exit 1 }
+    exit (psst -Output Minimal)
+```
+
+### Recording runs in TESTING.md (`-Record`)
+```powershell
+psst -Record -Note 'v1.2 fixed the cache key; expect all green'
+psst -Record -RecordPath docs\TESTING.md     # relative to -RootPath
+```
+
+Entries go directly under a `<!-- psst:runs -->` marker, newest first. A title or methodology header above the marker stays on top. If the file is missing, it is created; if it has no marker, one is added under its `#` title. Files are written as UTF-8 without a BOM. Example entry:
+
+```markdown
+## 2026-12-04T10:15:02-05:00 · FAIL · 95% (19/20)
+- cmd: `psst -Record` · root: `psst` · mode: ON
+- psst 0.6.0 · Pester 6.2.0 · pwsh 7.4.22
+- note: what changed / expected result
+  > Tests Passed: 19, Failed: 1, Skipped: 0, NotRun: 0
+  > Duration: 30.14s
+  > TEST SUMMARY: 95%
+- failed:
+  - [psst.unit.Tests.ps1] Add-PsstRecord.keeps an existing H1 title on top
 ```
 
 ## Pattern Matching
@@ -206,29 +239,43 @@ Glob pattern to exclude (default: `'*\archive\*'`)
 ### `-Quiet`
 Suppress custom summary table (only show Pester's built-in output)
 
+### `-Record` / `-RecordPath` / `-Note`
+Prepend the run summary to `TESTING.md` (or `-RecordPath`, relative to `-RootPath`), with an optional note
+
+### `-NetworkContext`
+Opt in to public IP / VPN / NAT in the footer and telemetry (same as `$env:PSST_NETCTX='ON'`)
+
+## Environment Variables
+
+| Variable | Default | Effect |
+|---|---|---|
+| `PSST_MODE` | `ON` | `OFF` = pure Pester passthrough. The legacy name `PSST` is still honored; `PSST_MODE` wins if both are set. |
+| `PSST_NETCTX` | off | `ON` = same as `-NetworkContext` |
+| `PSST_TENANT` | `local` | Telemetry tenant label (only if `Write-TelemetryEvent` is loaded) |
+| `PSST_PROJECT` | leaf of `-RootPath` | Telemetry project label |
+
 ## Troubleshooting: psst Mode Toggle
 
-If you suspect psst's intelligence (fuzzy matching, tag filtering, telemetry) might be causing issues, you can **disable it** temporarily using the `PSST` environment variable:
+If you suspect psst's intelligence (fuzzy matching, tag filtering, telemetry) might be causing issues, you can **disable it** temporarily using the `PSST_MODE` environment variable:
 
 ```powershell
 # Disable psst intelligence (pure Pester passthrough)
-$env:PSST = 'OFF'
+$env:PSST_MODE = 'OFF'
 psst smoke                           # Runs with default Pester, no psst logic
 
 # Re-enable psst intelligence
-$env:PSST = 'ON'
+$env:PSST_MODE = 'ON'
 psst smoke                           # Back to normal psst behavior
 
 # Or inline for one-off testing
-$env:PSST='OFF'; psst integration
+$env:PSST_MODE='OFF'; psst integration
 ```
 
-**When `PSST = 'OFF'`:**
+**When `PSST_MODE = 'OFF'`:**
 - ❌ No fuzzy pattern matching
 - ❌ No tag filtering or category mapping
 - ❌ No network context telemetry
-- ❌ No custom summary formatting
-- ✅ Pure `Invoke-Pester` on all discovered `*.Tests.ps1` files
+- ✅ Pure `Invoke-Pester` on all discovered `*.Tests.ps1` files, with a plain summary (and `-Record` still works)
 
 **Visual indicator:** psst displays its mode at startup:
 ```
@@ -243,35 +290,38 @@ Invoking Extended Test Intelligence...
 - PowerShell 7.0+
 - Pester >= 5.7.0 (auto-installs if missing)
 
-## Telemetry & Network Context (v0.5.0)
-When `Get-NetworkContext` is available (from `common-library.ps1`), psst captures:
+## Telemetry & Network Context (opt-in since v0.6.0)
+With `-NetworkContext` or `$env:PSST_NETCTX='ON'`, psst captures the following. If `Get-NetworkContext` is available (from `common-library.ps1`) it is used; otherwise psst falls back to `https://icanhazip.com` for the IP only. Without the opt-in, psst makes **no outbound calls**.
 - **Public IP**: Operator's effective public IP address
 - **VPN Detection**: Heuristic detection of VPN adapters (Cisco, GlobalProtect, WireGuard, etc.)
 - **NAT Detection**: Compares local private IP vs public IP to detect NAT/PAT
 
 Telemetry is displayed in the test summary footer:
 ```
-  - ip:  72.90.132.210
+  - ip:  203.0.113.10
   - nat: yes
   - vpn: detected
 ```
 
-This helps troubleshoot connectivity issues and provides audit context for test runs.
+If `Write-TelemetryEvent` (psstel) is loaded, each run also writes a telemetry event labelled with `PSST_TENANT` / `PSST_PROJECT` and the requested categories as the phase.
 
 ## Version History
+- **v0.6.0** (2026-12-04) - `-Record` TESTING.md run log, `$LASTEXITCODE` and block/container failures, opt-in network context, `PSST_MODE`, side-by-side installer, self-tests
 - **v0.5.0** (2025-11-14) - **Category-based testing** via Pester tags (`smoke`, `integration`, `unit`, `sanity`), network context telemetry, VPN/NAT detection, Pester >= 5.7.0 dependency
 - **v0.4.0** (2025-11-04) - Rebranded to psst, removed alias, auto-install Pester, global installation ready
 - **Previous** (as PesterTester) - v1.1.0, v1.0.1, v1.0.0
 
 ## Roadmap
 
-### Planned Enhancements (C2 Priority - v0.6.0+)
-- [ ] `-CI` mode: exit code only, no custom summary (for CI pipelines)
-- [ ] `-PassThru` refinement: ensure full Pester result object compatibility
+### Planned Enhancements (tracked as GitHub issues)
+- [ ] Infer category from filename tier `<Subject>.<tier>.Tests.ps1` (#6, v0.7.0)
+- [ ] `-CodeCoverage` passthrough (#7, v0.7.0)
+- [ ] pyst parity: same summary + `--record TESTING.md` (#9, v0.8.0)
 - [ ] Parallel test execution support (`-Parallel`)
 - [ ] Watch mode: rerun tests on file changes (`-Watch`)
 - [ ] ~~Test tags/categories filtering (`-Tag`, `-ExcludeTag`)~~ ✅ **SHIPPED in v0.5.0**
-- [ ] Self-install command (`Install-psst`) for frictionless setup
+- [ ] ~~Self-install command (`Install-psst`) for frictionless setup~~ ✅ **v0.6.0** (version-aware, side-by-side)
+- [ ] ~~CI exit codes~~ ✅ **v0.6.0** (`$LASTEXITCODE`, `exit (psst)`)
 
 ### Future Enhancements (Nice-to-Haves)
 - [ ] Test file caching for faster discovery on large repos
