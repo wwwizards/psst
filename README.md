@@ -272,7 +272,7 @@ Set one machine-level variable on hosts whose scripts parse psst output, and the
 [Environment]::SetEnvironmentVariable('PSST_COMPAT', '0.5', 'Machine')   # or 'User'
 ```
 
-With `PSST_COMPAT=0.5` psst reproduces v0.5.0: summary layout and `dd/MM/yyyy` time, exit `1` only for failed tests, `Total` = Pester `TotalCount`, original selection wording, folder arguments stay name patterns, network context always on, and telemetry `Phoenix-CPAs` / `VDI-Manager` / `smoke` with `[TELEMETRY DEBUG]` lines (`PSST_TENANT`/`PSST_PROJECT` still override). Return values and `-PassThru` are unchanged in both modes; `-Record` still works. One known difference: the "Failed tests:" entries use the current `[file] Describe.It` format, because v0.5.0's list was mostly empty under Pester 5+. Remove the variable once the consumer is migrated.
+With `PSST_COMPAT=0.5` psst reproduces v0.5.0: summary layout and `dd/MM/yyyy` time, exit `1` only for failed tests, `Total` = Pester `TotalCount`, original selection wording, folder arguments stay name patterns, network context always on, and telemetry `Phoenix-CPAs` / `VDI-Manager` / `smoke` with `[TELEMETRY DEBUG]` lines (`PSST_TENANT`/`PSST_PROJECT` still override). The "Failed tests:" list uses v0.5.0's own lookup and `[file] | Describe | Context | Name` line format, too. A test runs the released `v0.5.0` tag next to compat mode and checks that the summary blocks match line by line, apart from the echoed command and the timestamp. Return values and `-PassThru` are unchanged in both modes; `-Record` still works. Remove the variable once the consumer is migrated.
 
 ## Troubleshooting: psst Mode Toggle
 

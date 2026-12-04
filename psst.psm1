@@ -169,9 +169,39 @@ function New-PsstSummary {
         FailedBlocks  = $failedBlocks
         Duration      = $Result.Duration
         SuccessRate   = $successRate
-        FailedTests   = Get-PsstFailedTests -Result $Result
+        FailedTests   = if ($Compat) { Get-PsstFailedTestsV05 -Result $Result } else { Get-PsstFailedTests -Result $Result }
         ExitCode      = if ($isFailure) { 1 } else { 0 }
     }
+}
+
+function Get-PsstFailedTestsV05 {
+    # Verbatim port of the v0.5.0 failed-test lookup and line format ("[file] | Describe | Context | Name")
+    # so PSST_COMPAT=0.5 consumers see exactly what v0.5.0 printed.
+    param($Result)
+    $failedTests = @()
+    try {
+        if ($null -ne $Result.TestResult) {
+            $failedTests = $Result.TestResult | Where-Object { $_.Result -eq 'Failed' -or $_.Outcome -eq 'Failed' }
+        }
+    } catch {}
+    if (-not $failedTests -and $null -ne $Result.Tests) {
+        try { $failedTests = $Result.Tests | Where-Object { $_.Result -eq 'Failed' -or $_.Outcome -eq 'Failed' } } catch {}
+    }
+    $lines = @()
+    foreach ($ft in @($failedTests)) {
+        $path = $null; $desc = $null; $ctx = $null; $name = $null
+        try { $path = if ($ft.Path) { Split-Path $ft.Path -Leaf } } catch {}
+        try { $desc = $ft.Describe } catch {}
+        try { $ctx  = $ft.Context } catch {}
+        try { $name = if ($ft.Name) { $ft.Name } elseif ($ft.Test) { $ft.Test } else { $null } } catch {}
+        $parts = @()
+        if ($path) { $parts += "[$path]" }
+        if ($desc) { $parts += $desc }
+        if ($ctx)  { $parts += $ctx }
+        if ($name) { $parts += $name }
+        $lines += ($parts -join ' | ')
+    }
+    , $lines
 }
 
 function Write-PsstSummaryV05 {
@@ -202,7 +232,8 @@ function Write-PsstSummaryV05 {
     Write-Host ("Failed:        {0}" -f $Summary.Failed) -ForegroundColor $(if ($Summary.Failed -gt 0) { 'Red' } else { 'Gray' })
     Write-Host ("Skipped:       {0}" -f $Summary.Skipped) -ForegroundColor Yellow
     Write-Host ("Duration:      {0}" -f $Summary.Duration) -ForegroundColor White
-    if ($Summary.Failed -gt 0 -and $Summary.FailedTests.Count -gt 0) {
+    if ($Summary.Failed -gt 0) {
+        # v0.5.0 printed the heading whenever FailedCount > 0, even if the lookup found nothing
         Write-Host ""; Write-Host "Failed tests:" -ForegroundColor Red
         $Summary.FailedTests | Select-Object -First 15 | ForEach-Object { Write-Host " - $_" -ForegroundColor DarkRed }
         $remaining = $Summary.FailedTests.Count - 15

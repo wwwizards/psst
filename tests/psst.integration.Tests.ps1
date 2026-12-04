@@ -164,4 +164,35 @@ Describe 'PSST_COMPAT=0.5 (v0.5.0 output contract)' -Tag 'Integration' {
         $r.ExitCode | Should -Be 0
         $r.Output | Should -Not -Match 'Failed blocks:'
     }
+    It 'prints the same summary block as the released v0.5.0, including the Failed tests list' {
+        $repo = Split-Path $PSScriptRoot -Parent
+        $v050 = Join-Path $TestDrive 'v050\psst'
+        New-Item $v050 -ItemType Directory -Force | Out-Null
+        foreach ($f in 'psst.psm1', 'psst.psd1') {
+            $src = git -C $repo show "v0.5.0:$f" 2>$null
+            if ($LASTEXITCODE -ne 0) { Set-ItResult -Skipped -Because 'tag v0.5.0 not available'; return }
+            Set-Content (Join-Path $v050 $f) $src -Encoding utf8
+        }
+        $root = New-FixtureRepo 'parity' @{ 'tests\a.Tests.ps1' = 'pass'; 'tests\b.Tests.ps1' = 'fail' }
+
+        function Get-SummaryBlock([string]$Text) {
+            $lines = $Text -split "\r?\n"
+            $start = [array]::FindIndex($lines, [Predicate[string]] { param($l) $l -match '^TEST SUMMARY:' })
+            $lines[$start..($lines.Count - 1)] |
+                Where-Object { $_ -match '^(TEST SUMMARY|Total|Passed|Failed|Skipped|=+$| - |   \.\.\.|  - ip)' } |
+                ForEach-Object { $_.TrimEnd() }
+        }
+
+        $saved = $env:PSST_COMPAT
+        try {
+            $env:PSST_COMPAT = $null
+            $old = & $script:pwsh -NoProfile -NonInteractive -Command "$script:stubs; Import-Module '$v050\psst.psd1' -Force; psst -RootPath '$root' -Output None | Out-Null" 2>&1 | Out-String
+        } finally { $env:PSST_COMPAT = $saved }
+        $new = (Invoke-CompatChild $root).Output
+
+        $oldBlock = Get-SummaryBlock $old
+        $newBlock = Get-SummaryBlock $new
+        $oldBlock | Should -Contain 'Failed tests:'
+        ($newBlock -join "`n") | Should -BeExactly ($oldBlock -join "`n")
+    }
 }

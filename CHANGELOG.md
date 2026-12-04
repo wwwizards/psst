@@ -16,7 +16,9 @@ Issue: [#11](https://github.com/wwwizards/psst/issues/11)
   - summary layout and `dd/MM/yyyy` time (no `Root:`, `Not run:`, `Failed blocks:` or NO TESTS RAN);
   - exit `1` only for failed tests; `Total` = Pester `TotalCount`;
   - original selection wording; folder arguments stay name patterns;
-  - network context always on; telemetry `Phoenix-CPAs` / `VDI-Manager` / `smoke` plus `[TELEMETRY DEBUG]` lines (`PSST_TENANT`/`PSST_PROJECT` still override).
+  - network context always on; telemetry `Phoenix-CPAs` / `VDI-Manager` / `smoke` plus `[TELEMETRY DEBUG]` lines (`PSST_TENANT`/`PSST_PROJECT` still override);
+  - "Failed tests:" list built with v0.5.0's own lookup and `[file] | Describe | Context | Name` format, and the heading is printed whenever FailedCount > 0.
+- Parity test: runs the released `v0.5.0` tag and compat mode on the same failing fixture (offline, using stubs) and checks the summary blocks match line by line.
 - Tag `v0.5.0` on `main` as the rollback point.
 
 ## [0.6.1] - 2026-12-04

@@ -6,6 +6,14 @@ Full regression: `psst -Record -Note '<what changed / expected result>'`
 
 <!-- psst:runs -->
 
+## 2026-12-04T11:55:34-05:00 · PASS · 100% (36/36)
+- cmd: `psst -Output 'Minimal' -Record` · root: `psst` · mode: ON
+- psst 0.6.2 · Pester 6.2.0 · pwsh 7.4.22
+- note: v0.6.2: PSST_COMPAT=0.5 Failed-tests list ported verbatim from v0.5.0 + golden parity test vs v0.5.0 tag; expect all green
+  > Tests Passed: 36, Failed: 0, Skipped: 0, NotRun: 0
+  > Duration: 50.14s
+  > TEST SUMMARY: 100%
+
 ## 2026-12-04T11:50:25-05:00 · PASS · 100% (35/35)
 - cmd: `psst -Output 'Minimal' -Record` · root: `psst` · mode: ON
 - psst 0.6.2 · Pester 6.2.0 · pwsh 7.4.22
