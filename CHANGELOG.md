@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.6.3] - 2026-12-04
+
+Issue: [#14](https://github.com/wwwizards/psst/issues/14)
+
+### Fixed
+- Cold start: `psst.psd1` requires Pester 5.7.0, so on a host with only the built-in Pester 3.4.0, `Import-Module psst` failed before psst's own Pester auto-install could run. The new `tools/Install-PsstPrereqs.ps1` installs Pester >= 5.7.0 first (`-CheckOnly` reports without installing, exit 2). `Install-psst.ps1` (unless `-SkipPrereqs`) and `tools/Test-Psst.ps1` run it.
+
+### Added
+- `.HANDOFF/` (README, PROTOCOL, STATE, FEATURE, DESIGN, SESSIONS) so a new agent or contributor can resume from a clean checkout. FEATURE carries the triage of the 261204 code review (CR-001..CR-012).
+- AGENTS.md cold-start section; `.temp/` ignored.
+
 ## [0.6.2] - 2026-12-04
 
 Issue: [#11](https://github.com/wwwizards/psst/issues/11)

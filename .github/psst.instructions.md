@@ -3,7 +3,7 @@ description: psst module - PowerShell Script Tester with network telemetry
 applyTo: '**/psst/**'
 requires:
   - '.github/copilot-instructions.md'
-version: 0.6.2
+version: 0.6.3
 tags: [testing, pester, smoke, integration, telemetry]
 status: active
 lastModified: 2026-12-04

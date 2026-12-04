@@ -5,6 +5,9 @@
 ## Overview
 **psst** (PowerShell Script Tester) is a smart Pester test runner with fuzzy pattern matching and network context telemetry. No more typing full paths - just use keywords!
 
+**v0.6.3:**
+- 🧊 **Cold start**: `tools/Install-PsstPrereqs.ps1` installs Pester >= 5.7.0 before psst is imported (fresh hosts ship 3.4.0)
+
 **v0.6.2:**
 - 🧷 **`PSST_COMPAT=0.5`**: one environment variable keeps the v0.5.0 output contract on hosts whose scripts parse it
 
@@ -72,6 +75,18 @@ Import-Module psst -Force                   # other open sessions: pick up an up
 ```
 
 To test a branch without installing, import the working copy: `Import-Module .\psst.psd1 -Force`.
+
+### Cold start (fresh host or pipeline)
+`psst.psd1` requires Pester >= 5.7.0, and Windows ships only 3.4.0, so `Import-Module psst` fails until Pester is updated. `Install-psst.ps1` and `tools/Test-Psst.ps1` take care of it; if you import psst any other way, run the prereq script first:
+
+```powershell
+git clone https://github.com/wwwizards/psst.git     # full clone: the compat parity test needs tag v0.5.0
+pwsh -NoProfile -File psst/tools/Install-PsstPrereqs.ps1             # Pester >= 5.7.0 (exit 0 = ready)
+pwsh -NoProfile -File psst/Install-psst.ps1 -NoImport                # or: Import-Module ./psst/psst.psd1
+pwsh -NoProfile -File psst/tools/Test-Psst.ps1                       # optional self-test
+```
+
+`Install-PsstPrereqs.ps1 -CheckOnly` reports without installing (exit 2 if missing). Offline hosts: copy a Pester >= 5.7.0 folder into a path in `$env:PSModulePath`, then use `Install-psst.ps1 -SkipPrereqs`.
 
 ### Add to Profile (Auto-Load)
 Add to your `$PROFILE` to make `psst` available in every session:
@@ -326,6 +341,7 @@ Telemetry is displayed in the test summary footer:
 If `Write-TelemetryEvent` (psstel) is loaded, each run also writes a telemetry event labelled with `PSST_TENANT` / `PSST_PROJECT` and the requested categories as the phase.
 
 ## Version History
+- **v0.6.3** (2026-12-04) - cold start: Pester >= 5.7.0 installed before import; `.HANDOFF/`
 - **v0.6.2** (2026-12-04) - `PSST_COMPAT=0.5` keeps the v0.5.0 output contract for consumers that can't change yet
 - **v0.6.1** (2026-12-04) - folder argument becomes `-RootPath`; "NO TESTS RAN" fails the run; Total excludes tag-filtered tests; ISO time in summary
 - **v0.6.0** (2026-12-04) - `-Record` TESTING.md run log, `$LASTEXITCODE` and block/container failures, opt-in network context, `PSST_MODE`, side-by-side installer, self-tests

@@ -1,6 +1,6 @@
 @{
     RootModule = 'psst.psm1'
-    ModuleVersion = '0.6.2'
+    ModuleVersion = '0.6.3'
     GUID = 'a1b2c3d4-5e6f-7890-abcd-ef1234567890'
     Author = 'Joe Negron'
     CompanyName = 'Logic Wizards'
@@ -21,6 +21,10 @@
             ProjectUri = 'https://github.com/wwwizards/psst'
             IconUri = ''
             ReleaseNotes = @'
+## v0.6.3 (2026-12-04)
+- Cold start: tools\Install-PsstPrereqs.ps1 installs Pester >= 5.7.0 before psst is imported; Install-psst.ps1 and tools\Test-Psst.ps1 call it (#14)
+- .HANDOFF\ (STATE, FEATURE, DESIGN, PROTOCOL, SESSIONS) and AGENTS.md cold-start section
+
 ## v0.6.2 (2026-12-04)
 - PSST_COMPAT=0.5 reproduces the v0.5.0 output contract (summary, exit rule, Total, wording, network context, telemetry labels) for consumers that can't change yet
 

@@ -6,16 +6,19 @@
 #           psst.psd1), side by side with other installed versions, then
 #           re-imports it into the current session so updates take effect.
 #  CREATED: 2025-11-04 BY: Joe Negron <Joe@LogicWizards.NYC>
-#  UPDATED: 2026-12-04 v0.6.2 version bump (installer unchanged since v0.6.0 #5)
+#  UPDATED: 2026-12-04 v0.6.3 installs Pester >= 5.7.0 first via tools\Install-PsstPrereqs.ps1 (#14)
 # COMPANY: Logic Wizards <LogicWizards.NYC>
-#  VERSION: 0.6.2
+#  VERSION: 0.6.3
 #  LICENSE: MIT 
 #  USAGE: 
 #     .\Install-psst.ps1                     # Install to user modules
 #     .\Install-psst.ps1 -Scope AllUsers     # Install system-wide (requires admin)
 #     .\Install-psst.ps1 -Force              # Overwrite the same version if present
 #     .\Install-psst.ps1 -DestinationRoot D:\Modules   # Custom modules root
+#     .\Install-psst.ps1 -SkipPrereqs        # Don't check/install Pester (offline hosts)
 #  NOTES:
+#     psst.psd1 requires Pester >= 5.7.0, so it is installed first if missing;
+#     otherwise Import-Module psst fails on a cold host (Windows ships 3.4.0).
 #     Versions install side by side (e.g. 0.5.0 from main, 0.6.0 from dev).
 #     Import-Module psst loads the highest; pin with -RequiredVersion if needed.
 #     Other open sessions keep the old copy until: Import-Module psst -Force
@@ -29,13 +32,23 @@ param(
 
     [switch]$Force,
 
-    [switch]$NoImport
+    [switch]$NoImport,
+
+    [switch]$SkipPrereqs
 )
 
 $ErrorActionPreference = 'Stop'
 $ModuleName = 'psst'
 $SourcePath = $PSScriptRoot
 $ModuleVersion = (Import-PowerShellDataFile (Join-Path $SourcePath "$ModuleName.psd1")).ModuleVersion
+
+if (-not $SkipPrereqs) {
+    & (Join-Path $SourcePath 'tools\Install-PsstPrereqs.ps1') -Scope $Scope
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Pester >= 5.7.0 is required (see message above). Use -SkipPrereqs to install anyway." -ErrorAction Continue
+        exit 1
+    }
+}
 
 if ($DestinationRoot) {
     $DestBase = $DestinationRoot

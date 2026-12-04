@@ -5,7 +5,8 @@
 # ABSTRACT: Runs psst in a child pwsh against throwaway fixture repos in
 #           $TestDrive (nested Invoke-Pester in-process is not safe).
 #  CREATED: 2026-12-04 BY: Joe Negron <Joe@LogicWizards.NYC>
-#  VERSION: 0.6.0
+#  UPDATED: 2026-12-04 v0.6.3 cold-start tests for the prereq and install scripts (#14)
+#  VERSION: 0.6.3
 #------------------------------------------------------------------------------
 
 BeforeAll {
@@ -194,5 +195,32 @@ Describe 'PSST_COMPAT=0.5 (v0.5.0 output contract)' -Tag 'Integration' {
         $newBlock = Get-SummaryBlock $new
         $oldBlock | Should -Contain 'Failed tests:'
         ($newBlock -join "`n") | Should -BeExactly ($oldBlock -join "`n")
+    }
+}
+
+Describe 'Cold start (tools\Install-PsstPrereqs.ps1, Install-psst.ps1)' -Tag 'Integration' {
+    BeforeAll {
+        $script:repo = Split-Path $script:psd1 -Parent
+        $script:prereqs = Join-Path $script:repo 'tools\Install-PsstPrereqs.ps1'
+    }
+
+    It 'exits 0 when a usable Pester is already present' {
+        & $script:pwsh -NoProfile -NonInteractive -File $script:prereqs -CheckOnly | Out-Null
+        $LASTEXITCODE | Should -Be 0
+    }
+
+    It 'exits 2 with -CheckOnly when the required Pester is missing, without installing' {
+        $out = & $script:pwsh -NoProfile -NonInteractive -File $script:prereqs -CheckOnly -MinimumVersion 99.0 2>&1 | Out-String
+        $LASTEXITCODE | Should -Be 2
+        $out | Should -Match 'Pester >= 99\.0 is required'
+    }
+
+    It 'Install-psst.ps1 checks prereqs, then installs side by side under -DestinationRoot' {
+        $dest = Join-Path $TestDrive 'modules'
+        $out = & $script:pwsh -NoProfile -NonInteractive -File (Join-Path $script:repo 'Install-psst.ps1') -DestinationRoot $dest -NoImport 2>&1 | Out-String
+        $LASTEXITCODE | Should -Be 0
+        $out | Should -Match '\[psst prereqs\] Pester .* OK'
+        $version = (Import-PowerShellDataFile $script:psd1).ModuleVersion
+        Join-Path $dest "psst\$version\psst.psd1" | Should -Exist
     }
 }

@@ -7,9 +7,9 @@
 #           Optionally prepends each run summary to TESTING.md (-Record).
 # REQUIRES: Pester >= 5.7.0 (auto-installs if missing)
 #  CREATED: 2025-11-04 BY: Joe Negron <Joe@LogicWizards.NYC>
-#  UPDATED: 2026-12-04 v0.6.2 PSST_COMPAT=0.5 legacy output contract (#11)
+#  UPDATED: 2026-12-04 v0.6.3 version bump; cold-start prereqs live in tools\Install-PsstPrereqs.ps1 (#14)
 # COMPANY: Logic Wizards <LogicWizards.NYC>
-#  VERSION: 0.6.2
+#  VERSION: 0.6.3
 #  LICENSE: MIT 
 #  USAGE: 
 #     Import-Module psst

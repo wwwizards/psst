@@ -1,6 +1,22 @@
 # AGENTS.md — psst
 
-> **UPDATED:** 2026-12-04 (v0.6.2). Instructions for any AI agent or contributor (VS Code Copilot, Claude Code, GPT CLI, humans).
+> **UPDATED:** 2026-12-04 (v0.6.3). Instructions for any AI agent or contributor (VS Code Copilot, Claude Code, GPT CLI, humans).
+
+## Start here (cold start)
+You have no chat history. Read in this order, then run the self-test before changing anything:
+1. [.HANDOFF/STATE.md](.HANDOFF/STATE.md): branches, open PRs, blockers, next actions.
+2. [.HANDOFF/FEATURE.md](.HANDOFF/FEATURE.md): backlog by version, including the 261204 code-review triage.
+3. [.HANDOFF/DESIGN.md](.HANDOFF/DESIGN.md): decisions you must not undo without the owner.
+4. The newest file in [.HANDOFF/SESSIONS/](.HANDOFF/SESSIONS/README.md).
+
+Bootstrap a fresh machine or pipeline:
+```powershell
+git clone https://github.com/wwwizards/psst.git   # full clone + tags; a shallow clone skips the v0.5.0 parity test
+cd psst; git checkout dev
+pwsh -NoProfile -File tools/Install-PsstPrereqs.ps1   # Pester >= 5.7.0, required before Import-Module psst
+pwsh -NoProfile -File tools/Test-Psst.ps1             # baseline: expect the last TESTING.md result
+```
+Windows PowerShell 5.1 is not supported; use `pwsh` 7+. If `pwsh` is not on PATH, use its full path (`C:\Program Files\PowerShell\7\pwsh.exe`).
 
 ## What this repo is
 `psst` is a PowerShell module that wraps Pester. It discovers `*.Tests.ps1` files recursively, selects them by fuzzy filename or category tag, prints one summary block, and can prepend that summary to `TESTING.md`. Other repos and scripts consume the **installed** module, so treat its behaviour as a public API.
@@ -38,4 +54,10 @@
 - Keep `pyst` (Python companion, issue #9) in mind. UX changes here should be ones pyst can mirror.
 
 ## Handoff
-At the end of a session: record the full run in `TESTING.md`, update `CHANGELOG.md`, comment on and close (or update) the issues you worked on, and commit on `dev`.
+At the end of a session:
+1. Record the full run in `TESTING.md` (`tools/Test-Psst.ps1 -Record -Note ...`).
+2. Update `CHANGELOG.md`.
+3. Update `.HANDOFF/STATE.md` (snapshot, blockers, next actions) and `.HANDOFF/FEATURE.md` (status). Add `.HANDOFF/SESSIONS/<YYMMDD>-<version>-<topic>.md` and list it in `SESSIONS/README.md`. Conventions are in [.HANDOFF/PROTOCOL.md](.HANDOFF/PROTOCOL.md).
+4. Comment on and close (or update) the issues you worked on, and commit on `dev`.
+
+Scratch input such as review drops goes in `.temp/`, which is git-ignored. Never commit it.

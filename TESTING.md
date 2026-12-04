@@ -6,6 +6,14 @@ Full regression: `psst -Record -Note '<what changed / expected result>'`
 
 <!-- psst:runs -->
 
+## 2026-12-04T12:10:54-05:00 · PASS · 100% (39/39)
+- cmd: `psst -Output 'Minimal' -Record` · root: `psst` · mode: ON
+- psst 0.6.3 · Pester 6.2.0 · pwsh 7.4.22
+- note: v0.6.3: cold start (tools/Install-PsstPrereqs.ps1 before import), .HANDOFF scaffold, review triage; expect all green
+  > Tests Passed: 39, Failed: 0, Skipped: 0, NotRun: 0
+  > Duration: 57.52s
+  > TEST SUMMARY: 100%
+
 ## 2026-12-04T11:55:34-05:00 · PASS · 100% (36/36)
 - cmd: `psst -Output 'Minimal' -Record` · root: `psst` · mode: ON
 - psst 0.6.2 · Pester 6.2.0 · pwsh 7.4.22
