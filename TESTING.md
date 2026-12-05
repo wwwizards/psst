@@ -6,6 +6,14 @@ Full regression: `psst -Record -Note '<what changed / expected result>'`
 
 <!-- psst:runs -->
 
+## 2026-12-04T22:18:39-05:00 · PASS · 100% (42/42)
+- cmd: `psst -Output 'Minimal' -Record` · root: `psst` · mode: ON
+- psst 0.6.3 · Pester 6.2.0 · pwsh 7.4.22
+- note: v0.6.3 review intake and README infographic; full regression
+  > Tests Passed: 42, Failed: 0, Skipped: 0, NotRun: 0
+  > Duration: 55.79s
+  > TEST SUMMARY: 100%
+
 ## 2026-12-04T12:17:56-05:00 · PASS · 100% (42/42)
 - cmd: `psst -Output 'Minimal' -Record` · root: `psst` · mode: ON
 - psst 0.6.3 · Pester 6.2.0 · pwsh 7.4.22

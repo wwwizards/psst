@@ -18,6 +18,7 @@ Issue: [#14](https://github.com/wwwizards/psst/issues/14)
 ### Added
 - `.HANDOFF/` (README, PROTOCOL, STATE, FEATURE, DESIGN, SESSIONS) so a new agent or contributor can resume from a clean checkout. FEATURE carries the triage of the 261204 code review (CR-001..CR-012).
 - AGENTS.md cold-start section; `.temp/` ignored.
+- README infographic and handoff triage of the subsequent static v0.6.3 review (CR-013..CR-017); no runtime changes in this follow-up.
 
 ## [0.6.2] - 2026-12-04
 
