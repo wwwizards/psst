@@ -3,6 +3,13 @@
 #TODO: add meta-header here & take created date from FS...
 ``
 
+> **UPDATED 2026-12-04 (v0.6.0):** Near-term work is tracked as [GitHub issues](https://github.com/wwwizards/psst/issues). The version in each issue title is the target and supersedes the version headings below, which are the original long-range idea list:
+> - v0.6.0 shipped: `-Record` TESTING.md log (#1), self-tests (#2), opt-in telemetry (#3), docs drift (#4), installer (#5), exit code (#8)
+> - v0.7.0: filename-tier categories (#6), `-CodeCoverage` (#7)
+> - v0.8.0: pyst parity (#9)
+>
+> Workflow: one session = one version bump on `dev`. Consumers keep the released version until `dev` merges to `main`, because installs are side by side per version.
+
 **Current state (v0.4.0):** Fuzzy pattern matching with implicit OR logic. Works great for simple cases (`psst h` → hostpool tests) but limited for complex scenarios.
 
 ---

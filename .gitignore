@@ -21,3 +21,6 @@ __pycache__/
 
 # Logs
 *.log
+
+# Scratch (review drops, extracted archives)
+.temp/
