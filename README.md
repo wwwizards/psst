@@ -4,7 +4,7 @@
 
 ## Overview
 **psst** (PowerShell Script Tester) is a smart Pester test runner with fuzzy pattern matching and network context telemetry. No more typing full paths - just use keywords!
-
+![PSST v0.6.x infographic showing its workflow, common commands, argument reference, and pre-commit sequence](INFOGRAPHIC.png)
 **v0.6.3:**
 - 🧊 **Cold start**: `Import-Module psst` works on a fresh host (Windows ships Pester 3.4.0); missing Pester >= 5.7.0 is installed by `tools/Install-PsstPrereqs.ps1` (`PSST_NO_AUTOINSTALL=1` opts out)
 
